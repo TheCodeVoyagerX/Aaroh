@@ -1,5 +1,5 @@
 import 'react-native-get-random-values';
-import '@ethersproject/shims';
+import './src/services/stellar/runtime';
 import React, { useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -8,8 +8,6 @@ import { StyleSheet } from 'react-native';
 import { Navigation } from './src/navigation';
 import { PINDialog, CustomAlertProvider } from './src/components';
 import { setPINDialogHandler } from './src/utils/biometric';
-import { AlertManager } from './src/utils/alert';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export default function App() {
   const [pinDialogVisible, setPinDialogVisible] = useState(false);
@@ -29,18 +27,9 @@ export default function App() {
     });
   }, []);
 
-  const handlePINConfirm = async (pin: string) => {
+  const handlePINConfirm = (pin: string) => {
     setPinDialogVisible(false);
-    
-    // Verify PIN against stored user_pin (plain text)
-    const storedPin = await AsyncStorage.getItem('user_pin');
-    
-    if (pin === storedPin) {
-      pinDialogConfig.resolve?.(pin);
-    } else {
-      AlertManager.alert('Incorrect PIN', 'The PIN you entered is incorrect', undefined, { type: 'error' });
-      pinDialogConfig.resolve?.(null);
-    }
+    pinDialogConfig.resolve?.(pin);
   };
 
   const handlePINCancel = () => {

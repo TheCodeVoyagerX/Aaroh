@@ -1,4 +1,4 @@
-import { getTransactionStatus, waitForTransaction } from './blockchain';
+import { getTransactionStatus } from './blockchain';
 import { updateTransactionStatus, getTransactions } from './storage';
 
 /**
@@ -152,38 +152,6 @@ export async function waitForTransactionConfirmation(
   return 'timeout';
 }
 
-/**
- * Smart transaction monitoring
- * Tries waitForTransaction first (fast), then falls back to polling
- * Phase 2: Updated to handle new status fields
- */
 export async function monitorTransaction(txHash: string): Promise<void> {
-  try {
-    console.log(`🎯 Monitoring transaction: ${txHash.slice(0, 10)}...`);
-    
-    // Try to wait for transaction (1 confirmation)
-    const receipt = await waitForTransaction(txHash, 1);
-    
-    if (receipt) {
-      const status = receipt.status === 1 ? 'success' : 'failed';
-      const confirmedAt = new Date().toISOString();
-      
-      console.log(`✅ Transaction confirmed via waitForTransaction: ${status}`);
-      await updateTransactionStatus(
-        txHash,
-        status,
-        status === 'success' ? 'confirmed' : 'failed',
-        status === 'success' ? confirmedAt : undefined,
-        status === 'failed' ? 'Transaction failed on blockchain' : undefined
-      );
-    } else {
-      // Fallback to polling if waitForTransaction fails
-      console.log('⚠️ waitForTransaction failed, falling back to polling...');
-      await waitForTransactionConfirmation(txHash, 12, 5000); // Poll for 60s
-    }
-  } catch (error) {
-    console.error('Error monitoring transaction:', error);
-    // Fallback to polling
-    await waitForTransactionConfirmation(txHash, 12, 5000);
-  }
+  await waitForTransactionConfirmation(txHash, 12, 5000);
 }

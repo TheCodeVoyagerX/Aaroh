@@ -1,3 +1,5 @@
+import { explorerTxUrl } from '../constants/config';
+import { formatUSDC } from '../utils/currency';
 import React, { useEffect, useRef } from 'react';
 import {
   View,
@@ -6,6 +8,7 @@ import {
   TouchableOpacity,
   Animated,
   Dimensions,
+  Linking,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { COLORS, SPACING, FONT_SIZES, BORDER_RADIUS, SHADOWS } from '../constants/theme';
@@ -22,6 +25,7 @@ interface PaymentFailureScreenProps {
       errorMessage?: string;
       errorReason?: string;
       timestamp?: string;
+      pendingHash?: string;
     };
   };
 }
@@ -37,6 +41,7 @@ export const PaymentFailureScreen: React.FC<PaymentFailureScreenProps> = ({
     errorMessage = 'Transaction failed',
     errorReason = 'Unable to complete the transaction. Please try again.',
     timestamp,
+    pendingHash,
   } = route.params;
 
   const [currentTime] = React.useState(
@@ -110,28 +115,6 @@ export const PaymentFailureScreen: React.FC<PaymentFailureScreenProps> = ({
     navigation.navigate('MainTabs', { screen: 'Profile' });
   };
 
-  // Determine error type and suggestions
-  const getErrorSuggestions = () => {
-    const suggestions: string[] = [];
-    
-    if (errorReason.toLowerCase().includes('insufficient')) {
-      suggestions.push('Check your account balance');
-      suggestions.push('Add funds to your wallet');
-    } else if (errorReason.toLowerCase().includes('network')) {
-      suggestions.push('Check your internet connection');
-      suggestions.push('Try again in a few moments');
-    } else if (errorReason.toLowerCase().includes('gas') || errorReason.toLowerCase().includes('fee')) {
-      suggestions.push('Network fees are temporarily high');
-      suggestions.push('Try again later when fees are lower');
-    } else {
-      suggestions.push('Check your internet connection');
-      suggestions.push('Verify recipient details');
-      suggestions.push('Try again in a few moments');
-    }
-    
-    return suggestions;
-  };
-
   return (
     <View style={styles.container}>
       <LinearGradient
@@ -157,8 +140,8 @@ export const PaymentFailureScreen: React.FC<PaymentFailureScreenProps> = ({
             <View style={styles.compactIconCircle}>
               <Text style={styles.compactErrorIcon}>✕</Text>
             </View>
-            <Text style={styles.compactTitle}>Payment Failed</Text>
-            <Text style={styles.compactSubtitle}>{errorMessage}</Text>
+            <Text style={styles.compactTitle}>{pendingHash ? 'Confirmation Pending' : 'Payment Failed'}</Text>
+            {!pendingHash && <Text style={styles.compactSubtitle}>{errorMessage}</Text>}
           </Animated.View>
 
           {/* Error Reason & Transaction Summary */}
@@ -188,7 +171,7 @@ export const PaymentFailureScreen: React.FC<PaymentFailureScreenProps> = ({
               
               <View style={styles.summaryRow}>
                 <Text style={styles.summaryLabel}>Amount</Text>
-                <Text style={styles.summaryValue}>₹{amount}</Text>
+                <Text style={styles.summaryValue}>{formatUSDC(amount)}</Text>
               </View>
               <View style={styles.summaryDivider} />
               
@@ -216,10 +199,10 @@ export const PaymentFailureScreen: React.FC<PaymentFailureScreenProps> = ({
           >
             <TouchableOpacity
               style={styles.tryAgainButton}
-              onPress={handleTryAgain}
+              onPress={pendingHash ? () => Linking.openURL(explorerTxUrl(pendingHash)).catch(console.error) : handleTryAgain}
               activeOpacity={0.7}
             >
-              <Text style={styles.tryAgainButtonText}>Try Again</Text>
+              <Text style={styles.tryAgainButtonText}>{pendingHash ? 'View on Stellar Expert' : 'Try Again'}</Text>
             </TouchableOpacity>
 
             <View style={styles.secondaryButtonsRow}>

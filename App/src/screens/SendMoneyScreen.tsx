@@ -1,3 +1,5 @@
+import { SubmissionUnconfirmedError } from '../services/stellar/horizon';
+import * as Clipboard from 'expo-clipboard';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
@@ -11,12 +13,12 @@ import {
   BackHandler,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ethers } from 'ethers';
-import { getWallet } from '../services/wallet';
-import { getProvider, getTokenContract, transferTokens } from '../services/blockchain';
+import { isValidStellarAddress } from '../services/stellar/keys';
+import { formatUSDC, isStellarAmount } from '../utils/currency';
+import { getTokenBalance, transferTokens } from '../services/blockchain';
 import { saveTransaction, getUserDisplayName, generateTransactionId } from '../services/storage';
-import { authenticateWithBiometric, authenticateWithPIN } from '../utils/biometric';
-import { getCPayIdByWallet, isValidCPayId, getWalletAddressFromCPayId } from '../utils/cpayId';
+import { requestSigningWallet } from '../utils/biometric';
+import { getAarohIdByWallet, isValidAarohId, getWalletAddressFromAarohId } from '../utils/aarohId';
 import { COLORS, SPACING, FONT_SIZES, BORDER_RADIUS, SHADOWS } from '../constants/theme';
 import { Button, LoadingSpinner } from '../components';
 import { AlertManager } from '../utils/alert';
@@ -29,21 +31,20 @@ interface SendMoneyScreenProps {
 export const SendMoneyScreen: React.FC<SendMoneyScreenProps> = ({ navigation, route }) => {
   const [walletAddress, setWalletAddress] = useState<string>('');
   const [recipientAddress, setRecipientAddress] = useState<string>('');
-  const [recipientInput, setRecipientInput] = useState<string>(''); // Store original input (C-Pay ID or wallet)
+  const [recipientInput, setRecipientInput] = useState<string>(''); // Store original input (Aaroh ID or wallet)
   const [recipientName, setRecipientName] = useState<string>('');
-  const [recipientCPayId, setRecipientCPayId] = useState<string>('');
-  const [amount, setAmount] = useState<string>(''); // User enters INR (1:1 with tokens)
+  const [recipientAarohId, setRecipientAarohId] = useState<string>('');
+  const [amount, setAmount] = useState<string>('');
   const [note, setNote] = useState<string>('');
   const [loading, setLoading] = useState(false);
   const [balance, setBalance] = useState<string>('0');
   const [hideBalance, setHideBalance] = useState<boolean>(false);
-  const [merchantId, setMerchantId] = useState<string | null>(null);
-  const [isMerchantPayment, setIsMerchantPayment] = useState<boolean>(false);
   const [isFromQR, setIsFromQR] = useState<boolean>(false);
   const [hasPresetAmount, setHasPresetAmount] = useState<boolean>(false);
   const [fetchingRecipient, setFetchingRecipient] = useState<boolean>(false);
   const [recipientFetched, setRecipientFetched] = useState<boolean>(false);
   const paymentInProgress = useRef<boolean>(false);
+  const recipientLookup = useRef(0);
   const networkTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   useEffect(() => {
@@ -57,8 +58,7 @@ export const SendMoneyScreen: React.FC<SendMoneyScreenProps> = ({ navigation, ro
       setRecipientName(route.params.recipientName);
     }
     if (route?.params?.amount && parseFloat(route.params.amount) > 0) {
-      // Amount is already in INR (1:1 with tokens)
-      setAmount(parseFloat(route.params.amount).toFixed(2));
+      setAmount(route.params.amount);
       setHasPresetAmount(true);
     }
     if (route?.params?.note) {
@@ -66,14 +66,6 @@ export const SendMoneyScreen: React.FC<SendMoneyScreenProps> = ({ navigation, ro
     }
     if (route?.params?.hideBalance === true) {
       setHideBalance(true);
-    }
-    // Check if this is a merchant payment
-    if (route?.params?.merchantId) {
-      setMerchantId(route.params.merchantId);
-    }
-    // Check payment type flags
-    if (route?.params?.isMerchantPayment) {
-      setIsMerchantPayment(true);
     }
     if (route?.params?.isFromQR) {
       setIsFromQR(true);
@@ -116,137 +108,79 @@ export const SendMoneyScreen: React.FC<SendMoneyScreenProps> = ({ navigation, ro
 
   const loadBalance = async (address: string) => {
     try {
-      const provider = getProvider();
-      const tokenContract = getTokenContract(provider);
-      const balance = await tokenContract.balanceOf(address);
-      const formatted = ethers.formatUnits(balance, 18);
-      setBalance(parseFloat(formatted).toFixed(2));
+      setBalance(await getTokenBalance(address));
     } catch (error) {
       console.error('Error loading balance:', error);
       setBalance('0.00');
     }
   };
 
-  // Fetch recipient name when address is entered
-  const fetchRecipientName = async (address: string) => {
-    if (!address || !ethers.isAddress(address)) {
-      setRecipientName('');
-      setRecipientCPayId('');
-      setRecipientFetched(false);
-      return;
-    }
+  const handleAddressChange = async (input: string) => {
+    const lookup = ++recipientLookup.current;
+    const value = input.trim();
+    setRecipientInput(input);
+    setRecipientAddress('');
+    setRecipientName('');
+    setRecipientAarohId('');
+    setRecipientFetched(false);
+    setFetchingRecipient(false);
 
-    // Don't fetch if same as user's wallet
-    if (address.toLowerCase() === walletAddress.toLowerCase()) {
-      setRecipientName('');
-      setRecipientCPayId('');
-      setRecipientFetched(false);
-      return;
-    }
+    const isAlias = isValidAarohId(value);
+    if (!isAlias && !isValidStellarAddress(value)) return;
 
     setFetchingRecipient(true);
     try {
-      // Fetch both name and C-Pay ID
-      const [name, cpayId] = await Promise.all([
-        getUserDisplayName(address),
-        getCPayIdByWallet(address)
-      ]);
-      
-      if (name) {
-        setRecipientName(name);
-        setRecipientCPayId(cpayId || '');
-        setRecipientFetched(true);
-      } else {
-        setRecipientName('');
-        setRecipientCPayId('');
-        setRecipientFetched(false);
-      }
-    } catch (error) {
-      console.log('Error fetching recipient name:', error);
-      setRecipientName('');
-      setRecipientCPayId('');
-      setRecipientFetched(false);
-    } finally {
-      setFetchingRecipient(false);
-    }
-  };
+      const address = isAlias ? await getWalletAddressFromAarohId(value) : value;
+      if (lookup !== recipientLookup.current || !address) return;
 
-  // Handle address input change - auto-fetch when valid address or C-Pay ID is entered
-  const handleAddressChange = async (input: string) => {
-    setRecipientInput(input);
-    
-    // Clear previous recipient info when address changes
-    if (!isFromQR) {
-      setRecipientAddress('');
-      setRecipientName('');
-      setRecipientCPayId('');
-      setRecipientFetched(false);
-    }
-    
-    // Check if input is a valid C-Pay ID
-    if (!isFromQR && isValidCPayId(input.trim())) {
-      setFetchingRecipient(true);
-      try {
-        // Look up wallet address from C-Pay ID
-        const walletAddr = await getWalletAddressFromCPayId(input.trim());
-        if (walletAddr) {
-          setRecipientAddress(walletAddr);
-          // Fetch name and C-Pay ID
-          await fetchRecipientName(walletAddr);
-        } else {
-          setRecipientAddress('');
-          setRecipientName('');
-          setRecipientCPayId('');
-          setRecipientFetched(false);
-        }
-      } catch (error) {
-        console.error('Error looking up C-Pay ID:', error);
-      } finally {
-        setFetchingRecipient(false);
-      }
-      return;
-    }
-    
-    // Otherwise treat as wallet address
-    setRecipientAddress(input);
-    
-    // Auto-fetch when a complete valid Ethereum address is entered (42 chars: 0x + 40 hex)
-    if (!isFromQR && input.length === 42 && ethers.isAddress(input)) {
-      fetchRecipientName(input);
+      setRecipientAddress(address);
+      const [name, aarohId] = await Promise.all([
+        getUserDisplayName(address),
+        getAarohIdByWallet(address),
+      ]);
+      if (lookup !== recipientLookup.current) return;
+
+      setRecipientName(name ?? '');
+      setRecipientAarohId(aarohId ?? (isAlias ? value.toLowerCase() : ''));
+      setRecipientFetched(!!name || !!aarohId || isAlias);
+    } catch (error) {
+      console.error('Error looking up recipient:', error);
+    } finally {
+      if (lookup === recipientLookup.current) setFetchingRecipient(false);
     }
   };
 
   const validateInputs = (): boolean => {
     if (!recipientInput.trim() && !recipientAddress.trim()) {
-      AlertManager.alert('Invalid Address', 'Please enter a recipient wallet address or C-Pay ID');
+      AlertManager.alert('Invalid Address', 'Please enter a recipient wallet address or Aaroh ID');
       return false;
     }
 
-    // If recipient address is not set yet (C-Pay ID lookup failed or in progress)
+    // If recipient address is not set yet (Aaroh ID lookup failed or in progress)
     if (!recipientAddress.trim()) {
-      AlertManager.alert('Invalid Input', 'Could not find wallet address for the entered C-Pay ID');
+      AlertManager.alert('Invalid Input', 'Could not find wallet address for the entered Aaroh ID');
       return false;
     }
 
-    if (!ethers.isAddress(recipientAddress.trim())) {
-      AlertManager.alert('Invalid Address', 'Please enter a valid wallet address or C-Pay ID');
+    if (!isValidStellarAddress(recipientAddress.trim())) {
+      AlertManager.alert('Invalid Address', 'Please enter a valid wallet address or Aaroh ID');
       return false;
     }
 
-    if (recipientAddress.toLowerCase() === walletAddress.toLowerCase()) {
+    if (recipientAddress.trim() === walletAddress) {
       AlertManager.alert('Invalid Address', 'You cannot send money to yourself');
       return false;
     }
 
     const amountNum = parseFloat(amount);
-    if (!amount || isNaN(amountNum) || amountNum <= 0) {
-      AlertManager.alert('Invalid Amount', 'Please enter a valid amount');
+    if (!isStellarAmount(amount) || amountNum <= 0) {
+      AlertManager.alert('Invalid Amount', 'Enter a positive USDC amount with up to seven decimal places.');
       return false;
     }
 
     const balanceNum = parseFloat(balance);
     if (amountNum > balanceNum) {
-      AlertManager.alert('Insufficient Balance', `You only have ₹${parseFloat(balance).toFixed(2)}`);
+      AlertManager.alert('Insufficient Balance', `You only have ${formatUSDC(balance)}`);
       return false;
     }
 
@@ -254,19 +188,20 @@ export const SendMoneyScreen: React.FC<SendMoneyScreenProps> = ({ navigation, ro
   };
 
   const handleSendMoney = async () => {
-    if (!validateInputs()) return;
+    if (paymentInProgress.current || !validateInputs()) return;
 
-    // Use C-Pay ID if available, otherwise show truncated address
-    const displayId = recipientCPayId || `${recipientAddress.substring(0, 10)}...${recipientAddress.substring(recipientAddress.length - 8)}`;
+    // Use Aaroh ID if available, otherwise show truncated address
+    const displayId = recipientAarohId || `${recipientAddress.substring(0, 10)}...${recipientAddress.substring(recipientAddress.length - 8)}`;
 
     AlertManager.alert(
       'Confirm Payment',
-      `Send ₹${parseFloat(amount).toFixed(2)} to\n${displayId}${note ? `\n\nNote: ${note}` : ''}`,
+      `Send ${formatUSDC(amount)} to\n${displayId}${note ? `\n\nNote: ${note}` : ''}`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Send',
           onPress: async () => {
+            if (paymentInProgress.current) return;
             try {
               paymentInProgress.current = true;
 
@@ -281,36 +216,10 @@ export const SendMoneyScreen: React.FC<SendMoneyScreenProps> = ({ navigation, ro
                 }
               }, 10000);
 
-              // Get PIN and wallet
-              const storedPin = await AsyncStorage.getItem('user_pin');
-              if (!storedPin) {
-                paymentInProgress.current = false;
-                if (networkTimeoutRef.current) clearTimeout(networkTimeoutRef.current);
-                AlertManager.alert('Error', 'PIN not found. Please sign in again.');
-                return;
-              }
-
-              // Authenticate with biometric, fallback to PIN if not available
-              let authenticated = await authenticateWithBiometric();
-              
-              // If biometric not available or failed, use PIN
-              if (!authenticated) {
-                authenticated = await authenticateWithPIN();
-              }
-              
-              const wallet = await getWallet(storedPin);
-
-              if (!authenticated) {
-                paymentInProgress.current = false;
-                if (networkTimeoutRef.current) clearTimeout(networkTimeoutRef.current);
-                AlertManager.alert('Authentication Failed', 'Transaction cancelled');
-                return;
-              }
-
+              const wallet = await requestSigningWallet();
               if (!wallet) {
                 paymentInProgress.current = false;
                 if (networkTimeoutRef.current) clearTimeout(networkTimeoutRef.current);
-                AlertManager.alert('Error', 'Failed to load wallet');
                 return;
               }
 
@@ -327,11 +236,8 @@ export const SendMoneyScreen: React.FC<SendMoneyScreenProps> = ({ navigation, ro
                 recipientAddress: recipientAddress.trim(),
               });
 
-              const connectedWallet = wallet.connect(getProvider());
-
-              // Transfer tokens (1:1 with INR) - Continue in background
               const txHash = await transferTokens(
-                connectedWallet,
+                wallet,
                 recipientAddress.trim(),
                 amount
               );
@@ -351,18 +257,15 @@ export const SendMoneyScreen: React.FC<SendMoneyScreenProps> = ({ navigation, ro
                 transaction_id: transactionId,
                 tx_hash: txHash,
                 to_address: recipientAddress.trim(),
-                from_address: walletAddress,
+                from_address: wallet.address,
                 amount: amount,
-                status: 'pending' as const,
-                // For merchant payments: merchant_name is business name, recipient_name is same
-                // For personal payments: recipient_name is the person's name (if available)
-                merchant_name: merchantId ? recipientName : undefined,
+                status: 'success' as const,
+                internal_status: 'confirmed' as const,
+                confirmed_at: new Date().toISOString(),
                 recipient_name: recipientName || undefined,
                 sender_name: senderName || undefined,
                 note: note || undefined, // Separate note field
                 created_at: new Date().toISOString(),
-                transaction_type: merchantId ? 'merchant' as const : 'personal' as const,
-                merchant_id: merchantId || undefined,
               };
               
               saveTransaction(transactionData)
@@ -373,7 +276,7 @@ export const SendMoneyScreen: React.FC<SendMoneyScreenProps> = ({ navigation, ro
               navigation.replace('PaymentSuccess', {
                 transactionId: transactionId,
                 transactionHash: txHash,
-                fromAddress: walletAddress,
+                fromAddress: wallet.address,
                 amount: amount,
                 recipientName: recipientName || 'Unknown',
                 recipientAddress: recipientAddress.trim(),
@@ -387,42 +290,21 @@ export const SendMoneyScreen: React.FC<SendMoneyScreenProps> = ({ navigation, ro
                   hour12: true,
                 }),
                 note: note || undefined,
-                isMerchantPayment: !!merchantId,
               });
             } catch (error: any) {
               paymentInProgress.current = false;
               if (networkTimeoutRef.current) clearTimeout(networkTimeoutRef.current);
               console.error('Send money error:', error);
               
-              // Map error to user-friendly message
-              let failureReason = 'Payment failed. Please try again.';
-              let errorMessage = 'Transaction Failed';
-              
-              if (error.message?.includes('timeout') || error.message?.includes('slow')) {
-                failureReason = 'Transaction timed out after 1 minute. Your money is safe - no amount was deducted. The network is experiencing delays. Please try again.';
-                errorMessage = 'Network Timeout';
-              } else if (error.message?.includes('insufficient funds') || error.message?.includes('Insufficient')) {
-                failureReason = 'You don\'t have enough balance to complete this transaction.';
-                errorMessage = 'Insufficient Balance';
-              } else if (error.message?.includes('gas')) {
-                failureReason = 'Network fees are too high right now. Please try again later.';
-                errorMessage = 'High Network Fees';
-              } else if (error.message?.includes('network') || error.message?.includes('Failed to fetch')) {
-                failureReason = 'Unable to connect to blockchain network. Check your internet connection.';
-                errorMessage = 'Network Connection Failed';
-              } else if (error.message?.includes('temporarily unavailable')) {
-                failureReason = 'Payment service is temporarily unavailable. Your money is safe. Please try again in a few moments.';
-                errorMessage = 'Service Unavailable';
-              } else {
-                failureReason = error.message + ' Your money is safe - no amount was deducted.';
-              }
-              
+              const pendingHash = error instanceof SubmissionUnconfirmedError ? error.hash : undefined;
+              const failureReason = error instanceof Error ? error.message : 'Payment failed. Please try again.';
+
               // Navigate to Failure screen
               navigation.replace('PaymentFailure', {
                 amount: amount,
                 recipientName: recipientName || 'Unknown',
                 recipientAddress: recipientAddress.trim(),
-                errorMessage,
+                pendingHash,
                 errorReason: failureReason,
                 timestamp: new Date().toLocaleString('en-US', {
                   month: 'short',
@@ -442,15 +324,11 @@ export const SendMoneyScreen: React.FC<SendMoneyScreenProps> = ({ navigation, ro
 
   const handlePasteAddress = async () => {
     try {
-      const { default: Clipboard } = await import('expo-clipboard');
-      const text = await Clipboard.getStringAsync();
-      if (text && ethers.isAddress(text.trim())) {
-        const address = text.trim();
-        setRecipientAddress(address);
-        // Automatically fetch recipient name after pasting
-        fetchRecipientName(address);
+      const value = (await Clipboard.getStringAsync()).trim();
+      if (isValidStellarAddress(value) || isValidAarohId(value)) {
+        await handleAddressChange(value);
       } else {
-        AlertManager.alert('Invalid Address', 'Clipboard does not contain a valid address');
+        AlertManager.alert('Invalid Address', 'Clipboard does not contain a Stellar address or Aaroh ID.');
       }
     } catch (error) {
       AlertManager.alert('Error', 'Failed to paste from clipboard');
@@ -500,8 +378,7 @@ export const SendMoneyScreen: React.FC<SendMoneyScreenProps> = ({ navigation, ro
           <View style={styles.balanceCard}>
             <Text style={styles.balanceLabel}>Available Balance</Text>
             <View style={styles.balanceRow}>
-              <Text style={styles.balanceCurrency}>₹</Text>
-              <Text style={styles.balanceAmount}>{parseFloat(balance).toFixed(2)}</Text>
+              <Text style={styles.balanceAmount}>{formatUSDC(balance)}</Text>
             </View>
           </View>
         )}
@@ -510,15 +387,15 @@ export const SendMoneyScreen: React.FC<SendMoneyScreenProps> = ({ navigation, ro
         {((isFromQR && recipientName) || recipientFetched) && (
           <View style={styles.recipientCard}>
             <View style={styles.recipientCardHeader}>
-              <Text style={styles.recipientCardIcon}>{isMerchantPayment ? '🏪' : '👤'}</Text>
+              <Text style={styles.recipientCardIcon}>👤</Text>
               <Text style={styles.recipientCardTitle}>
-                {isMerchantPayment ? 'Paying Merchant' : 'Sending To'}
+                Sending To
               </Text>
             </View>
             <View style={styles.recipientCardContent}>
               <Text style={styles.recipientCardName}>{recipientName}</Text>
               <Text style={styles.recipientCardAddress} numberOfLines={1}>
-                {recipientCPayId || `${recipientAddress.slice(0, 10)}...${recipientAddress.slice(-8)}`}
+                {recipientAarohId || `${recipientAddress.slice(0, 10)}...${recipientAddress.slice(-8)}`}
               </Text>
             </View>
           </View>
@@ -527,11 +404,11 @@ export const SendMoneyScreen: React.FC<SendMoneyScreenProps> = ({ navigation, ro
         {/* Recipient Address Input - Hide when recipient is fetched or from QR */}
         {!isFromQR && !recipientFetched && (
           <View style={styles.inputSection}>
-            <Text style={styles.inputLabel}>Recipient Wallet Address or C-Pay ID</Text>
+            <Text style={styles.inputLabel}>Recipient Wallet Address or Aaroh ID</Text>
             <View style={styles.inputContainer}>
               <TextInput
                 style={styles.input}
-                placeholder="0x... or 9876543210@cpay1a2b"
+                placeholder="G… or aaroh-…"
                 placeholderTextColor={COLORS.textTertiary}
                 value={recipientInput}
                 onChangeText={handleAddressChange}
@@ -556,7 +433,7 @@ export const SendMoneyScreen: React.FC<SendMoneyScreenProps> = ({ navigation, ro
               setRecipientInput('');
               setRecipientAddress('');
               setRecipientName('');
-              setRecipientCPayId('');
+              setRecipientAarohId('');
               setRecipientFetched(false);
             }}
           >
@@ -568,7 +445,6 @@ export const SendMoneyScreen: React.FC<SendMoneyScreenProps> = ({ navigation, ro
         <View style={styles.inputSection}>
           <Text style={styles.inputLabel}>Amount</Text>
           <View style={styles.amountInputContainer}>
-            <Text style={styles.currencySymbol}>₹</Text>
             <TextInput
               style={[styles.amountInput, hasPresetAmount && styles.inputDisabled]}
               placeholder="0.00"
@@ -578,7 +454,7 @@ export const SendMoneyScreen: React.FC<SendMoneyScreenProps> = ({ navigation, ro
               keyboardType="decimal-pad"
               editable={!hasPresetAmount}
             />
-            <Text style={styles.currencyLabel}>INR</Text>
+            <Text style={styles.currencyLabel}>USDC</Text>
           </View>
           {/* Quick Amount Buttons - Hide when amount is preset from QR */}
           {!hasPresetAmount && (
@@ -589,7 +465,7 @@ export const SendMoneyScreen: React.FC<SendMoneyScreenProps> = ({ navigation, ro
                   style={styles.quickAmountButton}
                   onPress={() => setAmount(quickAmount)}
                 >
-                  <Text style={styles.quickAmountText}>₹{quickAmount}</Text>
+                  <Text style={styles.quickAmountText}>{quickAmount}</Text>
                 </TouchableOpacity>
               ))}
             </View>
@@ -623,7 +499,7 @@ export const SendMoneyScreen: React.FC<SendMoneyScreenProps> = ({ navigation, ro
             <Text style={styles.sendButtonEmoji}>💸</Text>
             <Text style={styles.sendButtonText}>
               {amount && parseFloat(amount) > 0 
-                ? `Send ₹${parseFloat(amount).toFixed(2)}` 
+                ? `Send ${formatUSDC(amount)}`
                 : 'Enter Amount to Send'}
             </Text>
           </View>

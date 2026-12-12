@@ -1,3 +1,4 @@
+import { explorerTxUrl } from '../constants/config';
 import React, { useState, useEffect } from 'react';
 import {
   View,
@@ -11,9 +12,9 @@ import {
 import * as Clipboard from 'expo-clipboard';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, SPACING, TYPOGRAPHY } from '../constants/theme';
-import { convertPAYtoINR } from '../utils/currency';
+import { formatUSDC } from '../utils/currency';
 import { formatDateLong } from '../utils/date';
-import { getCPayIdByWallet } from '../utils/cpayId';
+import { getAarohIdByWallet } from '../utils/aarohId';
 
 const FONT_SIZES = TYPOGRAPHY.sizes;
 
@@ -26,8 +27,6 @@ export interface TransactionDetail {
   amount: string;
   status: 'pending' | 'success' | 'failed';
   created_at?: string;
-  merchant_name?: string;
-  transaction_type?: 'personal' | 'merchant';
 }
 
 interface TransactionDetailModalProps {
@@ -35,7 +34,6 @@ interface TransactionDetailModalProps {
   transaction: TransactionDetail | null;
   onClose: () => void;
   currentWallet?: string;
-  isMerchantView?: boolean;
 }
 
 export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
@@ -43,34 +41,31 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
   transaction,
   onClose,
   currentWallet,
-  isMerchantView = false,
 }) => {
-  const [fromCPayId, setFromCPayId] = useState<string>('');
-  const [toCPayId, setToCPayId] = useState<string>('');
+  const [fromAarohId, setFromAarohId] = useState<string>('');
+  const [toAarohId, setToAarohId] = useState<string>('');
 
-  // Load C-Pay IDs when transaction changes
+  // Load Aaroh IDs when transaction changes
   useEffect(() => {
-    const loadCPayIds = async () => {
+    const loadAarohIds = async () => {
       if (transaction?.from_address) {
-        const fromId = await getCPayIdByWallet(transaction.from_address);
-        setFromCPayId(fromId || '');
+        const fromId = await getAarohIdByWallet(transaction.from_address);
+        setFromAarohId(fromId || '');
       }
       if (transaction?.to_address) {
-        const toId = await getCPayIdByWallet(transaction.to_address);
-        setToCPayId(toId || '');
+        const toId = await getAarohIdByWallet(transaction.to_address);
+        setToAarohId(toId || '');
       }
     };
     
     if (transaction) {
-      loadCPayIds();
+      loadAarohIds();
     }
   }, [transaction]);
 
   if (!transaction) return null;
 
   const isReceived = transaction.to_address?.toLowerCase() === currentWallet?.toLowerCase();
-  const amount = parseFloat(transaction.amount);
-  const inrAmount = convertPAYtoINR(amount);
 
   const getStatusConfig = (status: string) => {
     switch (status) {
@@ -98,9 +93,8 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
   };
 
   const openExplorer = () => {
-    if (transaction.tx_hash) {
-      // Use Polygon Amoy testnet explorer
-      const url = `https://amoy.polygonscan.com/tx/${transaction.tx_hash}`;
+    if (transaction.tx_hash && /^[a-f0-9]{64}$/i.test(transaction.tx_hash)) {
+      const url = explorerTxUrl(transaction.tx_hash);
       Linking.openURL(url);
     }
   };
@@ -125,8 +119,8 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
           <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
             {/* Amount Section */}
             <View style={styles.amountSection}>
-              <Text style={[styles.amountValue, { color: isMerchantView || isReceived ? '#10b981' : COLORS.text }]}>
-                {isMerchantView || isReceived ? '+' : '-'}₹{inrAmount.toFixed(2)}
+              <Text style={[styles.amountValue, { color: isReceived ? '#10b981' : COLORS.text }]}>
+                {isReceived ? '+' : '-'}{formatUSDC(transaction.amount)}
               </Text>
             </View>
 
@@ -158,28 +152,9 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
               <View style={styles.detailRow}>
                 <Text style={styles.detailLabel}>Type</Text>
                 <Text style={styles.detailValue}>
-                  {isMerchantView ? 'Payment Received' : 
-                   isReceived ? 'Received' : 'Sent'}
+                  {isReceived ? 'Received' : 'Sent'}
                 </Text>
               </View>
-
-              {/* Transaction Type - hide for merchant view and received transactions */}
-              {transaction.transaction_type && !isMerchantView && !isReceived && (
-                <View style={styles.detailRow}>
-                  <Text style={styles.detailLabel}>Payment Method</Text>
-                  <View style={[
-                    styles.typeBadge,
-                    { backgroundColor: transaction.transaction_type === 'merchant' ? 'rgba(59, 130, 246, 0.15)' : 'rgba(139, 92, 246, 0.15)' }
-                  ]}>
-                    <Text style={[
-                      styles.typeText,
-                      { color: transaction.transaction_type === 'merchant' ? '#3b82f6' : '#8b5cf6' }
-                    ]}>
-                      {transaction.transaction_type === 'merchant' ? '🏪 Merchant QR' : '👤 Personal'}
-                    </Text>
-                  </View>
-                </View>
-              )}
 
               {/* Date */}
               <View style={styles.detailRow}>
@@ -187,45 +162,38 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
                 <Text style={styles.detailValue}>{formatDate(transaction.created_at)}</Text>
               </View>
 
-              {/* From Address/C-Pay ID */}
+              {/* From Address/Aaroh ID */}
               {transaction.from_address && (
                 <TouchableOpacity
                   style={styles.detailRow}
-                  onPress={() => copyToClipboard(fromCPayId || transaction.from_address!, 'From ID')}
+                  onPress={() => copyToClipboard(fromAarohId || transaction.from_address!, 'From ID')}
                 >
                   <Text style={styles.detailLabel}>From</Text>
                   <View style={styles.detailValueRow}>
                     <Text style={styles.addressText} numberOfLines={1}>
-                      {fromCPayId || `${transaction.from_address.slice(0, 10)}...${transaction.from_address.slice(-8)}`}
+                      {fromAarohId || `${transaction.from_address.slice(0, 10)}...${transaction.from_address.slice(-8)}`}
                     </Text>
                     <Ionicons name="copy-outline" size={16} color={COLORS.primary} />
                   </View>
                 </TouchableOpacity>
               )}
 
-              {/* To Address/C-Pay ID */}
+              {/* To Address/Aaroh ID */}
               {transaction.to_address && (
                 <TouchableOpacity
                   style={styles.detailRow}
-                  onPress={() => copyToClipboard(toCPayId || transaction.to_address!, 'To ID')}
+                  onPress={() => copyToClipboard(toAarohId || transaction.to_address!, 'To ID')}
                 >
                   <Text style={styles.detailLabel}>To</Text>
                   <View style={styles.detailValueRow}>
                     <Text style={styles.addressText} numberOfLines={1}>
-                      {toCPayId || `${transaction.to_address.slice(0, 10)}...${transaction.to_address.slice(-8)}`}
+                      {toAarohId || `${transaction.to_address.slice(0, 10)}...${transaction.to_address.slice(-8)}`}
                     </Text>
                     <Ionicons name="copy-outline" size={16} color={COLORS.primary} />
                   </View>
                 </TouchableOpacity>
               )}
 
-              {/* Merchant Name - hide for merchant view and received transactions */}
-              {transaction.merchant_name && !isMerchantView && !isReceived && (
-                <View style={styles.detailRow}>
-                  <Text style={styles.detailLabel}>Note/Merchant</Text>
-                  <Text style={styles.detailValue}>{transaction.merchant_name}</Text>
-                </View>
-              )}
             </View>
           </ScrollView>
 
@@ -351,15 +319,6 @@ const styles = StyleSheet.create({
     fontSize: FONT_SIZES.xs,
     color: COLORS.text,
     fontFamily: 'monospace',
-  },
-  typeBadge: {
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: 4,
-    borderRadius: 6,
-  },
-  typeText: {
-    fontSize: FONT_SIZES.xs,
-    fontWeight: '600',
   },
   explorerButton: {
     flexDirection: 'row',

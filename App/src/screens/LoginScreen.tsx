@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { PINInput } from '../components/PINInput';
-import { hasWallet, verifyPin } from '../services/wallet';
+import { getStoredAddress, verifyPin } from '../services/wallet';
 import { authenticateForUnlock, isBiometricAvailable, getBiometricType } from '../utils/biometric';
 import { COLORS, SPACING, TYPOGRAPHY } from '../constants/theme';
 import { AlertManager } from '../utils/alert';
@@ -58,37 +58,22 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ navigation }) => {
 
       const success = await authenticateForUnlock();
 
-      if (success) {
-        // Check if PIN is stored
-        const storedPin = await AsyncStorage.getItem('user_pin');
-        
-        if (!storedPin) {
-          // PIN not stored - prompt user to enter it once
-          AlertManager.alert(
-            'One-Time Setup',
-            'Please enter your PIN once to complete setup. This enables faucet and payment features.',
-            [
-              {
-                text: 'OK',
-                onPress: () => {
-                  // User will need to use PIN login this time
-                  AlertManager.alert(
-                    'Use PIN Login',
-                    'Please login with your PIN this time to complete setup.'
-                  );
-                }
-              }
-            ]
-          );
-          return;
-        }
-        
-        // PIN exists, proceed to MainTabs
+      if (success && await syncWalletAddress()) {
         navigation.replace('MainTabs');
       }
     } catch (error) {
       console.error('Biometric auth error:', error);
     }
+  };
+
+  const syncWalletAddress = async () => {
+    const address = await getStoredAddress();
+    if (!address) {
+      AlertManager.alert('Wallet PIN Required', 'Sign in with your wallet PIN to finish setting up Stellar.');
+      return false;
+    }
+    await AsyncStorage.setItem('wallet_address', address);
+    return true;
   };
 
   const handlePINChange = (newPin: string) => {
@@ -108,9 +93,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ navigation }) => {
     try {
       const isValid = await verifyPin(pinToVerify);
       
-      if (isValid) {
-        // Store PIN for payment transactions
-        await AsyncStorage.setItem('user_pin', pinToVerify);
+      if (isValid && await syncWalletAddress()) {
         navigation.replace('MainTabs');
       } else {
         setError('Incorrect PIN');
@@ -132,7 +115,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ navigation }) => {
       <View style={styles.content}>
         <View style={styles.header}>
           <Image
-            source={require('../../assets/cpay_logo.png')}
+            source={require('../../assets/splash-icon.png')}
             style={styles.logo}
             resizeMode="contain"
           />

@@ -1,4 +1,4 @@
-import * as SecureStore from 'expo-secure-store';
+import { clearWallet } from '../services/wallet';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 /**
@@ -8,8 +8,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 export async function resetApp(): Promise<void> {
   try {
     // Clear wallet
-    await SecureStore.deleteItemAsync('cryptopay_wallet');
-    await SecureStore.deleteItemAsync('cryptopay_pin');
+    await clearWallet();
     
     // Clear phone verification
     await AsyncStorage.removeItem('phone_number');

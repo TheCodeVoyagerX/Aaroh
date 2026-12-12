@@ -86,7 +86,7 @@ export const BiometricSetupScreen: React.FC<BiometricSetupScreenProps> = ({
         const proceed = await new Promise<boolean>((resolve) => {
           AlertManager.alert(
             'Permissions Needed',
-            'C-Pay uses Camera for QR scanning and Location for network features. We will ask once now.',
+            'Aaroh uses Camera for QR scanning and Location for network features. We will ask once now.',
             [
               { text: 'Not Now', style: 'cancel', onPress: () => resolve(false) },
               { text: 'Continue', onPress: () => resolve(true) },
@@ -119,7 +119,7 @@ export const BiometricSetupScreen: React.FC<BiometricSetupScreenProps> = ({
     // Show account creation success message
     AlertManager.alert(
       'Account Created! 🎉',
-      'Your C-Pay account has been successfully created. You can now start making payments!',
+      'Your Aaroh account has been successfully created. You can now start making payments!',
       [
         {
           text: 'Get Started',

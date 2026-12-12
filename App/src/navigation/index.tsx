@@ -15,20 +15,12 @@ import { LoginScreen } from '../screens/LoginScreen';
 import { HomeScreen } from '../screens/HomeScreen';
 import { ProfileScreen } from '../screens/ProfileScreen';
 import { ScanScreen } from '../screens/ScanScreen';
-import { PaymentConfirmScreen } from '../screens/PaymentConfirmScreen';
-import { QRGeneratorScreen } from '../screens/QRGeneratorScreen';
 import { TransactionHistoryScreen } from '../screens/TransactionHistoryScreen';
-import { MerchantRegistrationScreen } from '../screens/MerchantRegistrationScreen';
-import { MerchantDashboardScreen } from '../screens/MerchantDashboardScreen';
-import { MerchantQRGeneratorScreen } from '../screens/MerchantQRGeneratorScreen';
-import { MerchantGlobalQRScreen } from '../screens/MerchantGlobalQRScreen';
-import { MerchantTransactionsScreen } from '../screens/MerchantTransactionsScreen';
 import { SendMoneyScreen } from '../screens/SendMoneyScreen';
 import { ProfileSetupScreen } from '../screens/ProfileSetupScreen';
 import { PaymentProcessingScreen } from '../screens/PaymentProcessingScreen';
 import { PaymentSuccessScreen } from '../screens/PaymentSuccessScreen';
 import { PaymentFailureScreen } from '../screens/PaymentFailureScreen';
-import { PaymentQRData } from '../utils/qrCode';
 import { COLORS } from '../constants/theme';
 
 type RootStackParamList = {
@@ -45,17 +37,10 @@ type RootStackParamList = {
   MainTabs: undefined;
   Scan: { returnTo?: string };
   SendMoney: { recipientAddress?: string; amount?: string; recipientName?: string; note?: string; hideBalance?: boolean };
-  PaymentConfirm: { paymentData: PaymentQRData };
   PaymentProcessing: { amount: string; recipientName: string; recipientAddress: string };
-  PaymentSuccess: { transactionHash: string; amount: string; recipientName: string; recipientAddress: string; processingTime?: number; timestamp?: string; note?: string; isMerchantPayment?: boolean };
-  PaymentFailure: { amount: string; recipientName: string; recipientAddress: string; errorMessage?: string; errorReason?: string; timestamp?: string };
-  QRGenerator: undefined;
+  PaymentSuccess: { transactionHash: string; amount: string; recipientName: string; recipientAddress: string; processingTime?: number; timestamp?: string; note?: string };
+  PaymentFailure: { amount: string; recipientName: string; recipientAddress: string; errorMessage?: string; errorReason?: string; timestamp?: string; pendingHash?: string };
   TransactionHistory: { highlightTransaction?: string };
-  MerchantRegistration: undefined;
-  MerchantDashboard: undefined;
-  MerchantQRGenerator: undefined;
-  MerchantGlobalQR: undefined;
-  MerchantTransactions: undefined;
 };
 
 type MainTabsParamList = {
@@ -90,7 +75,7 @@ const MainTabs = () => (
       options={{
         tabBarLabel: 'Home',
         tabBarIcon: ({ color }) => <Text style={{ fontSize: 24 }}>🏠</Text>,
-        headerTitle: 'C-Pay',
+        headerTitle: 'Aaroh',
       }}
     />
     <Tab.Screen
@@ -171,13 +156,6 @@ export const Navigation = () => {
           }}
         />
         <Stack.Screen 
-          name="PaymentConfirm" 
-          component={PaymentConfirmScreen}
-          options={{
-            headerShown: false,
-          }}
-        />
-        <Stack.Screen 
           name="PaymentProcessing" 
           component={PaymentProcessingScreen as any}
           options={{
@@ -201,51 +179,8 @@ export const Navigation = () => {
           }}
         />
         <Stack.Screen 
-          name="QRGenerator" 
-          component={QRGeneratorScreen}
-          options={{
-            headerShown: true,
-            headerTitle: 'QR Generator (Testing)',
-          }}
-        />
-        <Stack.Screen 
           name="TransactionHistory" 
           component={TransactionHistoryScreen}
-          options={{
-            headerShown: false,
-          }}
-        />
-        <Stack.Screen 
-          name="MerchantRegistration" 
-          component={MerchantRegistrationScreen}
-          options={{
-            headerShown: false,
-          }}
-        />
-        <Stack.Screen 
-          name="MerchantDashboard" 
-          component={MerchantDashboardScreen}
-          options={{
-            headerShown: false,
-          }}
-        />
-        <Stack.Screen 
-          name="MerchantQRGenerator" 
-          component={MerchantQRGeneratorScreen}
-          options={{
-            headerShown: false,
-          }}
-        />
-        <Stack.Screen 
-          name="MerchantGlobalQR" 
-          component={MerchantGlobalQRScreen}
-          options={{
-            headerShown: false,
-          }}
-        />
-        <Stack.Screen 
-          name="MerchantTransactions" 
-          component={MerchantTransactionsScreen}
           options={{
             headerShown: false,
           }}

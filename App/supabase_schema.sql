@@ -1,4 +1,5 @@
--- CryptoPay Supabase Database Schema
+-- Aaroh Supabase schema for an isolated Stellar Testnet demo.
+-- The demo policies below are permissive. Use test identities and testnet data only.
 -- Run this in Supabase SQL Editor: https://supabase.com/dashboard/project/_/sql
 
 -- Enable UUID extension
@@ -48,44 +49,19 @@ CREATE TABLE IF NOT EXISTS transactions (
         )
     ),
     failure_reason TEXT, -- User-friendly error message if failed
-    merchant_name TEXT,
     submitted_at TIMESTAMP DEFAULT NOW(), -- When user clicked "Pay"
     confirmed_at TIMESTAMP, -- When blockchain confirmed (NULL if not confirmed)
     created_at TIMESTAMP DEFAULT NOW(),
     updated_at TIMESTAMP DEFAULT NOW()
 );
 
--- Merchants table
-CREATE TABLE IF NOT EXISTS merchants (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4 (),
-    business_name TEXT NOT NULL,
-    wallet_address TEXT UNIQUE NOT NULL,
-    owner_name TEXT NOT NULL,
-    email TEXT NOT NULL,
-    phone_number TEXT NOT NULL,
-    business_address TEXT NOT NULL,
-    business_registration_number TEXT,
-    description TEXT,
-    category TEXT, -- e.g., 'food', 'retail', 'services'
-    logo_url TEXT,
-    is_active BOOLEAN DEFAULT TRUE,
-    total_transactions INTEGER DEFAULT 0,
-    total_revenue DECIMAL DEFAULT 0,
-    created_at TIMESTAMP DEFAULT NOW(),
-    updated_at TIMESTAMP DEFAULT NOW()
-);
-
--- Merchant QR Codes table (multiple QR codes per merchant)
-CREATE TABLE IF NOT EXISTS merchant_qr_codes (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4 (),
-    merchant_id UUID REFERENCES merchants (id) ON DELETE CASCADE,
-    qr_name TEXT NOT NULL, -- e.g., "Store Counter", "Online Store"
-    amount DECIMAL, -- Fixed amount or NULL for dynamic
-    is_active BOOLEAN DEFAULT TRUE,
-    scan_count INTEGER DEFAULT 0,
-    created_at TIMESTAMP DEFAULT NOW(),
-    updated_at TIMESTAMP DEFAULT NOW()
-);
+-- Columns used by the mobile profile and receipt flows.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS cpay_id TEXT UNIQUE;
+ALTER TABLE transactions
+    ADD COLUMN IF NOT EXISTS transaction_id TEXT,
+    ADD COLUMN IF NOT EXISTS note TEXT,
+    ADD COLUMN IF NOT EXISTS sender_name TEXT,
+    ADD COLUMN IF NOT EXISTS recipient_name TEXT;
 
 -- Create indexes for better query performance
 CREATE INDEX IF NOT EXISTS idx_transactions_user_id ON transactions (user_id);
@@ -96,18 +72,10 @@ CREATE INDEX IF NOT EXISTS idx_transactions_created_at ON transactions (created_
 
 CREATE INDEX IF NOT EXISTS idx_users_wallet_address ON users (wallet_address);
 
-CREATE INDEX IF NOT EXISTS idx_merchants_wallet_address ON merchants (wallet_address);
-
-CREATE INDEX IF NOT EXISTS idx_merchant_qr_codes_merchant_id ON merchant_qr_codes (merchant_id);
-
 -- Enable Row Level Security (RLS)
 ALTER TABLE users ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE transactions ENABLE ROW LEVEL SECURITY;
-
-ALTER TABLE merchants ENABLE ROW LEVEL SECURITY;
-
-ALTER TABLE merchant_qr_codes ENABLE ROW LEVEL SECURITY;
 
 -- RLS Policies for users table
 DROP POLICY IF EXISTS "Users can view own data" ON users;
@@ -144,34 +112,6 @@ DROP POLICY IF EXISTS "Users can update own transactions" ON transactions;
 
 CREATE POLICY "Users can update own transactions" ON transactions FOR
 UPDATE USING (true);
-
--- RLS Policies for merchants table
-DROP POLICY IF EXISTS "Anyone can view merchants" ON merchants;
-
-CREATE POLICY "Anyone can view merchants" ON merchants FOR
-SELECT USING (true);
-
-DROP POLICY IF EXISTS "Anyone can insert merchants" ON merchants;
-
-CREATE POLICY "Anyone can insert merchants" ON merchants FOR
-INSERT
-WITH
-    CHECK (true);
-
-DROP POLICY IF EXISTS "Merchants can update own data" ON merchants;
-
-CREATE POLICY "Merchants can update own data" ON merchants FOR
-UPDATE USING (true);
-
--- RLS Policies for merchant_qr_codes table
-DROP POLICY IF EXISTS "Anyone can view QR codes" ON merchant_qr_codes;
-
-CREATE POLICY "Anyone can view QR codes" ON merchant_qr_codes FOR
-SELECT USING (true);
-
-DROP POLICY IF EXISTS "Merchants can manage own QR codes" ON merchant_qr_codes;
-
-CREATE POLICY "Merchants can manage own QR codes" ON merchant_qr_codes FOR ALL USING (true);
 
 -- Function to update updated_at timestamp
 CREATE OR REPLACE FUNCTION update_updated_at_column()

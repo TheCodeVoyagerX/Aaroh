@@ -1,0 +1,16 @@
+# Private planning docs (never push)
+/docs/
+
+
+# OS / editor
+.DS_Store
+Thumbs.db
+
+# Soroban build artifacts and local identities
+/contracts/target/
+/contracts/**/test_snapshots/
+.stellar/
+
+# Local remnants of the retired Polygon projects
+/Blockchain/
+/relayer-service/

@@ -1,5 +1,5 @@
 {
-  "name": "frontend",
+  "name": "@aaroh/mobile",
   "version": "1.0.0",
   "main": "index.ts",
   "scripts": {
@@ -9,15 +9,17 @@
     "web": "expo start --web"
   },
   "dependencies": {
-    "@ethersproject/shims": "^5.8.0",
     "@expo/vector-icons": "^15.0.3",
+    "@noble/ciphers": "^2.5.0",
+    "@noble/hashes": "^2.5.0",
     "@react-native-async-storage/async-storage": "^2.2.0",
     "@react-navigation/bottom-tabs": "^7.9.0",
     "@react-navigation/native": "^7.1.26",
     "@react-navigation/stack": "^7.6.13",
+    "@scure/bip39": "^2.5.0",
+    "@stellar/stellar-sdk": "^17.5.0",
     "@supabase/supabase-js": "^2.89.0",
     "buffer": "^6.0.3",
-    "ethers": "^6.16.0",
     "eventemitter3": "^5.0.1",
     "expo": "~54.0.31",
     "expo-camera": "~17.0.10",

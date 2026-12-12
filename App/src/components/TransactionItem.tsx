@@ -2,14 +2,13 @@ import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Platform } from 'react-native';
 import { COLORS, SPACING, FONT_SIZES, BORDER_RADIUS, SHADOWS, TYPOGRAPHY } from '../constants/theme';
 import { formatDateShort } from '../utils/date';
-import { convertPAYtoINR } from '../utils/currency';
-import { getCPayIdByWallet } from '../utils/cpayId';
+import { formatUSDC } from '../utils/currency';
+import { getAarohIdByWallet } from '../utils/aarohId';
 
 interface Transaction {
   id?: string;
   tx_hash?: string;
   transaction_id?: string;
-  merchant_name?: string;
   sender_name?: string;
   recipient_name?: string;
   to_address?: string;
@@ -94,30 +93,30 @@ export const TransactionItem: React.FC<TransactionItemProps> = ({
   
   const formatDate = (dateString: string) => formatDateShort(dateString);
 
-  // Load display name (with C-Pay ID support)
+  // Load display name (with Aaroh ID support)
   useEffect(() => {
     const loadDisplayName = async () => {
       if (isReceived) {
-        // For received: show sender name or C-Pay ID
+        // For received: show sender name or Aaroh ID
         if (transaction.sender_name) {
           setDisplayName(transaction.sender_name);
           return;
         }
         if (transaction.from_address) {
-          const cpayId = await getCPayIdByWallet(transaction.from_address);
-          setDisplayName(cpayId || `${transaction.from_address.slice(0, 6)}...${transaction.from_address.slice(-4)}`);
+          const aarohId = await getAarohIdByWallet(transaction.from_address);
+          setDisplayName(aarohId || `${transaction.from_address.slice(0, 6)}...${transaction.from_address.slice(-4)}`);
           return;
         }
         setDisplayName('Unknown');
       } else {
-        // For sent: show recipient name or C-Pay ID
-        if (transaction.recipient_name || transaction.merchant_name) {
-          setDisplayName(transaction.recipient_name || transaction.merchant_name || 'Unknown');
+        // For sent: show recipient name or Aaroh ID
+        if (transaction.recipient_name) {
+          setDisplayName(transaction.recipient_name);
           return;
         }
         if (transaction.to_address) {
-          const cpayId = await getCPayIdByWallet(transaction.to_address);
-          setDisplayName(cpayId || `${transaction.to_address.slice(0, 6)}...${transaction.to_address.slice(-4)}`);
+          const aarohId = await getAarohIdByWallet(transaction.to_address);
+          setDisplayName(aarohId || `${transaction.to_address.slice(0, 6)}...${transaction.to_address.slice(-4)}`);
           return;
         }
         setDisplayName('Unknown');
@@ -127,8 +126,6 @@ export const TransactionItem: React.FC<TransactionItemProps> = ({
     loadDisplayName();
   }, [transaction, isReceived]);
 
-  const amount = parseFloat(transaction.amount);
-  const inrAmount = convertPAYtoINR(amount); // Now 1:1 conversion
 
   return (
     <TouchableOpacity
@@ -153,7 +150,7 @@ export const TransactionItem: React.FC<TransactionItemProps> = ({
             styles.transactionAmount,
             { color: isReceived ? '#10b981' : COLORS.text }
           ]}>
-            {isReceived ? '+' : '-'}₹{inrAmount.toFixed(2)}
+            {isReceived ? '+' : '-'}{formatUSDC(transaction.amount)}
           </Text>
         </View>
       </View>

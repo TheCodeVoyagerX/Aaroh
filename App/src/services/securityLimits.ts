@@ -7,8 +7,8 @@ const RATE_LIMIT_KEY = 'rate_limits';
 
 // Configuration
 const MAX_TRANSACTIONS_PER_DAY = 20;
-const MAX_AMOUNT_PER_TRANSACTION = '1000'; // PAY tokens
-const MAX_DAILY_AMOUNT = '5000'; // PAY tokens
+const MAX_AMOUNT_PER_TRANSACTION = '1000'; // USDC tokens
+const MAX_DAILY_AMOUNT = '5000'; // USDC tokens
 const MAX_REQUESTS_PER_MINUTE = 10;
 
 interface TransactionLimit {
@@ -48,7 +48,7 @@ export async function checkTransactionLimit(amount: string): Promise<{
     if (amountNum > parseFloat(MAX_AMOUNT_PER_TRANSACTION)) {
       return {
         allowed: false,
-        reason: `Maximum amount per transaction is ${MAX_AMOUNT_PER_TRANSACTION} PAY`,
+        reason: `Maximum amount per transaction is ${MAX_AMOUNT_PER_TRANSACTION} USDC`,
       };
     }
 
@@ -64,7 +64,7 @@ export async function checkTransactionLimit(amount: string): Promise<{
     if (limit.totalAmount + amountNum > parseFloat(MAX_DAILY_AMOUNT)) {
       return {
         allowed: false,
-        reason: `Daily amount limit exceeded. Maximum ${MAX_DAILY_AMOUNT} PAY per day`,
+        reason: `Daily amount limit exceeded. Maximum ${MAX_DAILY_AMOUNT} USDC per day`,
       };
     }
 

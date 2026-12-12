@@ -1,3 +1,4 @@
+import { generatePaymentQR } from '../utils/qrCode';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
@@ -21,13 +22,13 @@ import QRCode from 'react-native-qrcode-svg';
 import ViewShot from 'react-native-view-shot';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
-import { isMerchant, getMerchantProfile, merchantEvents } from '../services/merchant';
 import { supabase } from '../services/supabase';
 import { isBiometricAvailable, getBiometricType } from '../utils/biometric';
-import { COLORS, SPACING, FONT_SIZES, BORDER_RADIUS, SHADOWS, BLOCKCHAIN_CONFIG } from '../constants/theme';
+import { COLORS, SPACING, FONT_SIZES, BORDER_RADIUS, SHADOWS } from '../constants/theme';
+import { STELLAR_CONFIG, explorerAccountUrl } from '../constants/config';
 import { Card, Button } from '../components';
 import { AlertManager } from '../utils/alert';
-import { getCurrentUserCPayId } from '../utils/cpayId';
+import { getCurrentUserAarohId } from '../utils/aarohId';
 
 interface ProfileScreenProps {
   navigation: any;
@@ -35,10 +36,8 @@ interface ProfileScreenProps {
 
 export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
   const [walletAddress, setWalletAddress] = useState<string>('');
-  const [cpayId, setCpayId] = useState<string>('');
+  const [aarohId, setAarohId] = useState<string>('');
   const [displayName, setDisplayName] = useState<string>('');
-  const [merchantStatus, setMerchantStatus] = useState<boolean>(false);
-  const [businessName, setBusinessName] = useState<string>('');
   const [biometricEnabled, setBiometricEnabled] = useState<boolean>(false);
   const [biometricType, setBiometricType] = useState<string>('Biometric');
   const [notificationsEnabled, setNotificationsEnabled] = useState<boolean>(true);
@@ -48,35 +47,18 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
 
   useEffect(() => {
     loadWalletAddress();
-    loadCPayId();
+    loadAarohId();
     loadDisplayName();
-    checkMerchantStatus();
     loadSettings();
     loadProfilePhoto();
-    
-    // Listen for merchant registration events (real-time updates)
-    const merchantListener = () => {
-      console.log('📡 Received merchantRegistered event, refreshing status...');
-      checkMerchantStatus();
-    };
-    
-    merchantEvents.on('merchantRegistered', merchantListener);
-    console.log('🎯 Subscribed to merchantRegistered events');
-    
-    // Cleanup on unmount
-    return () => {
-      merchantEvents.off('merchantRegistered', merchantListener);
-      console.log('🚫 Unsubscribed from merchantRegistered events');
-    };
   }, []);
 
   // Refresh all profile data when screen comes into focus
   useFocusEffect(
     React.useCallback(() => {
       console.log('🔄 ProfileScreen focused - refreshing all data');
-      loadCPayId();
+      loadAarohId();
       loadDisplayName();
-      checkMerchantStatus();
       loadProfilePhoto();
       loadSettings();
     }, [])
@@ -89,10 +71,10 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
     }
   };
 
-  const loadCPayId = async () => {
-    const id = await getCurrentUserCPayId();
+  const loadAarohId = async () => {
+    const id = await getCurrentUserAarohId();
     if (id) {
-      setCpayId(id);
+      setAarohId(id);
     }
   };
 
@@ -166,20 +148,6 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
       }
     } catch (error) {
       console.error('Error loading profile photo:', error);
-    }
-  };
-
-  const checkMerchantStatus = async () => {
-    const address = await AsyncStorage.getItem('wallet_address');
-    if (address) {
-      const isMerch = await isMerchant(address);
-      setMerchantStatus(isMerch);
-      if (isMerch) {
-        const profile = await getMerchantProfile(address);
-        if (profile) {
-          setBusinessName(profile.business_name);
-        }
-      }
     }
   };
 
@@ -315,14 +283,14 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
   };
 
   const handleCopyAddress = async () => {
-    await Clipboard.setStringAsync(cpayId || walletAddress);
+    await Clipboard.setStringAsync(aarohId || walletAddress);
     // Silent copy - no alert
   };
 
   const handleShareAddress = async () => {
     try {
       await Share.share({
-        message: `My C-Pay ID:\n${cpayId || walletAddress}`,
+        message: `My ${aarohId ? 'Aaroh ID' : 'Stellar address'}:\n${aarohId || walletAddress}`,
       });
     } catch (error) {
       console.error('Error sharing:', error);
@@ -330,7 +298,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
   };
 
   const handleViewOnExplorer = () => {
-    const explorerUrl = `${BLOCKCHAIN_CONFIG.EXPLORER_URL}/address/${walletAddress}`;
+    const explorerUrl = explorerAccountUrl(walletAddress);
     Linking.openURL(explorerUrl);
   };
 
@@ -344,7 +312,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
         // Capture QR code as image
         const uri = await qrCodeRef.current.capture();
         
-        const message = 'Scan this QR code to send me money on C-Pay!';
+        const message = 'Scan this QR code to send me money on Aaroh!';
         
         // Use expo-sharing for reliable image sharing on both platforms
         if (await Sharing.isAvailableAsync()) {
@@ -439,7 +407,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
       <View style={styles.profileHeader}>
         <TouchableOpacity style={styles.profilePhotoContainer} onPress={handlePickImage}>
           <Image 
-            source={profilePhoto ? { uri: profilePhoto } : require('../../assets/default-profile-image-cryptopay.png')} 
+            source={profilePhoto ? { uri: profilePhoto } : require('../../assets/default-profile.png')}
             style={styles.profilePhoto} 
           />
           <View style={styles.editIconContainer}>
@@ -454,7 +422,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
           activeOpacity={0.7}
         >
           <Text style={styles.profileAddress}>
-            {cpayId || `${walletAddress.substring(0, 10)}...${walletAddress.substring(walletAddress.length - 8)}`}
+            {aarohId || `${walletAddress.substring(0, 10)}...${walletAddress.substring(walletAddress.length - 8)}`}
           </Text>
           <Ionicons name="copy-outline" size={20} color={COLORS.primary} />
         </TouchableOpacity>
@@ -482,39 +450,38 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
                   {/* Header with Logo */}
                   <View style={styles.shareCardHeader}>
                     <Image 
-                      source={require('../../assets/cpay_logo.png')} 
+                      source={require('../../assets/splash-icon.png')}
                       style={styles.shareCardLogo}
                       resizeMode="contain"
                     />
-                    <Text style={styles.shareCardTitle}>C-Pay</Text>
+                    <Text style={styles.shareCardTitle}>Aaroh</Text>
                   </View>
                   
                   {/* Profile Section */}
                   <View style={styles.shareCardProfile}>
                     <Image 
-                      source={profilePhoto ? { uri: profilePhoto } : require('../../assets/default-profile-image-cryptopay.png')} 
+                      source={profilePhoto ? { uri: profilePhoto } : require('../../assets/default-profile.png')}
                       style={styles.shareCardProfilePhoto} 
                     />
                     {displayName && <Text style={styles.shareCardName}>{displayName}</Text>}
                     <Text style={styles.shareCardAddress}>
-                      {cpayId || `${walletAddress.substring(0, 8)}...${walletAddress.substring(walletAddress.length - 6)}`}
+                      {aarohId || `${walletAddress.substring(0, 8)}...${walletAddress.substring(walletAddress.length - 6)}`}
                     </Text>
                   </View>
                   
                   {/* QR Code */}
                   <View style={styles.qrCodeWrapper}>
                     <QRCode
-                      value={JSON.stringify({
-                        type: 'cryptopay',
-                        merchant: walletAddress,
+                      value={generatePaymentQR({
+                        recipient: walletAddress,
                         amount: '0',
-                        name: displayName || 'C-Pay User',
+                        name: displayName || 'Aaroh User',
                         note: '',
                       })}
                       size={220}
                       backgroundColor="white"
                       color={COLORS.primary}
-                      logo={require('../../assets/cpay_logo.png')}
+                      logo={require('../../assets/splash-icon.png')}
                       logoSize={45}
                       logoBackgroundColor="white"
                       logoMargin={2}
@@ -547,26 +514,6 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
           )}
         </TouchableOpacity>
       </View>
-
-      {/* Merchant Section */}
-      {merchantStatus && (
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Merchant</Text>
-          <View style={styles.merchantCard}>
-            <View style={styles.merchantHeader}>
-              <Text style={styles.merchantBadge}>✓ Merchant Account</Text>
-              <Text style={styles.merchantName}>{businessName}</Text>
-            </View>
-            <TouchableOpacity
-              style={styles.merchantButton}
-              onPress={() => navigation.navigate('MerchantDashboard')}
-            >
-              <Text style={styles.merchantButtonIcon}>📊</Text>
-              <Text style={styles.merchantButtonText}>Open Dashboard</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      )}
 
       {/* Security Section */}
       <View style={styles.section}>
@@ -685,25 +632,6 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>More</Text>
         <View style={styles.settingsCard}>
-          {!merchantStatus && (
-            <>
-              <TouchableOpacity
-                style={styles.settingRow}
-                onPress={() => navigation.navigate('MerchantRegistration')}
-              >
-                <View style={styles.settingInfo}>
-                  <Text style={styles.settingIcon}>🏪</Text>
-                  <View>
-                    <Text style={styles.settingLabel}>Become a Merchant</Text>
-                    <Text style={styles.settingDescription}>Accept payments</Text>
-                  </View>
-                </View>
-                <Text style={styles.settingArrow}>→</Text>
-              </TouchableOpacity>
-              <View style={styles.settingDivider} />
-            </>
-          )}
-          
           <TouchableOpacity style={styles.settingRow} onPress={() => AlertManager.alert('Coming Soon', 'Help & Support will be available soon.')}>
             <View style={styles.settingInfo}>
               <Text style={styles.settingIcon}>💬</Text>
@@ -740,7 +668,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
           
           <View style={styles.settingDivider} />
           
-          <TouchableOpacity style={styles.settingRow} onPress={() => AlertManager.alert('About C-Pay', 'Version 1.0.0\n\nC-Pay is a modern INR-first digital payment app built on blockchain technology.\n\nNetwork: Polygon Amoy Testnet\n\n© 2026 C-Pay')}>
+          <TouchableOpacity style={styles.settingRow} onPress={() => AlertManager.alert('About Aaroh', `Version 1.0.0\n\nAaroh is a self-custody crypto app built on the Stellar network. Your keys stay on your device.\n\nNetwork: ${STELLAR_CONFIG.NETWORK_NAME}\n\n© 2026 Aaroh`)}>
             <View style={styles.settingInfo}>
               <Text style={styles.settingIcon}>ℹ️</Text>
               <View>
@@ -765,9 +693,9 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
 
       {/* Footer */}
       <View style={styles.footer}>
-        <Text style={styles.footerText}>C-Pay v1.0.0</Text>
+        <Text style={styles.footerText}>Aaroh v1.0.0</Text>
         <Text style={styles.footerSubtext}>Built with ❤️ for Web3</Text>
-        <Text style={styles.footerSubtext}>Polygon Amoy Testnet</Text>
+        <Text style={styles.footerSubtext}>Powered by Stellar · {STELLAR_CONFIG.NETWORK_NAME}</Text>
       </View>
     </ScrollView>
   );
@@ -995,47 +923,6 @@ const styles = StyleSheet.create({
   },
   shareButtonText: {
     color: COLORS.textInverse,
-  },
-  merchantCard: {
-    backgroundColor: COLORS.surface,
-    borderRadius: BORDER_RADIUS.lg,
-    padding: SPACING.lg,
-    borderLeftWidth: 4,
-    borderLeftColor: COLORS.success,
-    ...SHADOWS.md,
-  },
-  merchantHeader: {
-    marginBottom: SPACING.md,
-  },
-  merchantBadge: {
-    fontSize: FONT_SIZES.xs,
-    color: COLORS.success,
-    fontWeight: '600',
-    textTransform: 'uppercase',
-    letterSpacing: 1,
-  },
-  merchantName: {
-    fontSize: FONT_SIZES.lg,
-    fontWeight: '600',
-    color: COLORS.textPrimary,
-    marginTop: SPACING.xs,
-  },
-  merchantButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: COLORS.primary,
-    padding: SPACING.md,
-    borderRadius: BORDER_RADIUS.md,
-  },
-  merchantButtonIcon: {
-    fontSize: 20,
-    marginRight: SPACING.sm,
-  },
-  merchantButtonText: {
-    fontSize: FONT_SIZES.md,
-    fontWeight: '600',
-    color: '#FFFFFF',
   },
   settingsCard: {
     backgroundColor: COLORS.surface,

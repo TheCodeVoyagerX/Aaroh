@@ -17,7 +17,7 @@ import { supabase } from '../services/supabase';
 import { COLORS, SPACING, FONT_SIZES, BORDER_RADIUS, SHADOWS } from '../constants/theme';
 import { Button, LoadingSpinner } from '../components';
 import { AlertManager } from '../utils/alert';
-import { generateCPayId } from '../utils/cpayId';
+import { generateAarohId } from '../utils/aarohId';
 
 interface ProfileSetupScreenProps {
   navigation: any;
@@ -136,8 +136,8 @@ export const ProfileSetupScreen: React.FC<ProfileSetupScreenProps> = ({ navigati
       // Only save phone number if it's not the development number
       const phoneToSave = isDevPhone ? null : phoneNumber;
       
-      // Generate C-Pay ID if not dev phone
-      const cpayId = !isDevPhone ? generateCPayId(phoneNumber, walletAddress) : null;
+      // Generate Aaroh ID if not dev phone
+      const aarohId = !isDevPhone ? generateAarohId(walletAddress) : null;
 
       // Update user profile in database
       const { error: dbError } = await supabase
@@ -145,7 +145,7 @@ export const ProfileSetupScreen: React.FC<ProfileSetupScreenProps> = ({ navigati
         .update({
           display_name: fullName.trim(),
           phone_number: phoneToSave, // Will be null for dev phone
-          cpay_id: cpayId, // Save C-Pay ID to database
+          cpay_id: aarohId, // Save Aaroh ID to database
           profile_photo_url: photoUrl,
         })
         .eq('wallet_address', walletAddress);
@@ -252,7 +252,7 @@ export const ProfileSetupScreen: React.FC<ProfileSetupScreenProps> = ({ navigati
               maxLength={50}
             />
             <Text style={styles.hint}>
-              This name will be visible to merchants and other users
+              This name will be visible to other Aaroh users
             </Text>
           </View>
 

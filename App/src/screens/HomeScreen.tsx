@@ -9,19 +9,20 @@ import {
   Animated,
   Platform,
   FlatList,
+  Linking,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ethers } from 'ethers';
+import * as Clipboard from 'expo-clipboard';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect } from '@react-navigation/native';
-import { getWallet } from '../services/wallet';
-import { getProvider, getTokenContract, claimFromFaucet, canClaimFaucet, getTimeUntilNextClaim, formatTimeRemaining } from '../services/blockchain';
+import { getTokenBalance, prepareTestnetWallet } from '../services/blockchain';
+import { STELLAR_CONFIG } from '../constants/config';
 import { startTransactionPolling, stopTransactionPolling } from '../services/transactionMonitor';
-import { authenticateWithBiometric, authenticateWithPIN } from '../utils/biometric';
+import { requestSigningWallet } from '../utils/biometric';
 import { getTransactions, Transaction, storageEvents } from '../services/storage';
 import { supabase } from '../services/supabase';
 import { COLORS, SPACING, FONT_SIZES, BORDER_RADIUS, SHADOWS } from '../constants/theme';
-import { convertTokenToINR, formatINR } from '../utils/currency';
+import { formatUSDC } from '../utils/currency';
 import { Card, Button, LoadingSpinner, EmptyState, TransactionItem, TransactionDetailModal } from '../components';
 import type { TransactionDetail } from '../components/TransactionDetailModal';
 import { AlertManager } from '../utils/alert';
@@ -146,12 +147,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
 
   const loadBalance = async (address: string) => {
     try {
-      const provider = getProvider();
-      const tokenContract = getTokenContract(provider);
-      
-      const balance = await tokenContract.balanceOf(address);
-      const formatted = ethers.formatUnits(balance, 18);
-      setBalance(parseFloat(formatted).toFixed(2));
+      setBalance(await getTokenBalance(address));
     } catch (error) {
       console.error('Error loading balance:', error);
       setBalance('0.00');
@@ -182,123 +178,31 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   };
 
   const handleAddMoney = async () => {
-    // Future: Add money via UPI/Card
-    // For now, use faucet for testing
-    if (!walletAddress) return;
-
+    if (!walletAddress || loading) return;
+    setLoading(true);
     try {
-      // Check if user can claim
-      console.log('🔍 Checking if user can claim faucet...');
-      const canClaim = await canClaimFaucet(walletAddress);
-      console.log('✅ Can claim result:', canClaim);
-      
-      if (!canClaim) {
-        // Get time remaining
-        const timeRemaining = await getTimeUntilNextClaim(walletAddress);
-        const timeFormatted = formatTimeRemaining(timeRemaining);
-        
-        console.log(`⏱️ Time remaining: ${timeRemaining}s (${timeFormatted})`);
-        
-        AlertManager.alert(
-          'Already Claimed',
-          `You can claim again in ${timeFormatted}.\n\n⏱️ One claim every 24 hours`,
-          [{ text: 'OK' }],
-          { type: 'warning' }
-        );
-        return;
-      }
-      
-      // Log time remaining even if can claim (for debugging)
-      const timeRemaining = await getTimeUntilNextClaim(walletAddress);
-      console.log(`⏱️ Time remaining (should be 0): ${timeRemaining}s`);
-      
+      const wallet = await requestSigningWallet();
+      if (!wallet) return;
+
+      await prepareTestnetWallet(wallet);
+      await Clipboard.setStringAsync(wallet.address);
+      AlertManager.alert(
+        'Get Testnet USDC',
+        'Your Stellar address is copied. Select Stellar Testnet in the Circle faucet and paste your address.',
+        [
+          { text: 'Done' },
+          { text: 'Open Faucet', onPress: () => {
+            Linking.openURL('https://faucet.circle.com/').catch(() => {
+              AlertManager.alert('Could Not Open Faucet', 'Visit faucet.circle.com in your browser.');
+            });
+          } },
+        ],
+      );
     } catch (error) {
-      console.error('Error checking faucet availability:', error);
-      // Continue anyway if check fails
+      AlertManager.alert('Wallet Setup Failed', error instanceof Error ? error.message : 'Please try again.');
+    } finally {
+      setLoading(false);
     }
-
-    AlertManager.alert(
-      'Add Money',
-      'Get ₹100 free test money?\n\n⏱️ One claim every 24 hours',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Add Money',
-          onPress: async () => {
-            try {
-              setLoading(true);
-              
-              // Try biometric first, fallback to PIN if not available
-              let authenticated = await authenticateWithBiometric();
-              
-              if (!authenticated) {
-                authenticated = await authenticateWithPIN();
-              }
-              
-              if (!authenticated) {
-                setLoading(false);
-                return;
-              }
-
-              const storedPin = await AsyncStorage.getItem('user_pin');
-              if (!storedPin) {
-                setLoading(false);
-                AlertManager.alert('PIN Required', 'Please sign in again.', undefined, { type: 'warning' });
-                return;
-              }
-
-              let wallet = await getWallet(storedPin);
-              if (!wallet) {
-                setLoading(false);
-                AlertManager.alert('Authentication Failed', 'Incorrect PIN. Please try signing in again.', undefined, { type: 'error' });
-                await AsyncStorage.removeItem('user_pin');
-                return;
-              }
-
-              wallet = wallet.connect(getProvider());
-              console.log('📝 Attempting to claim from faucet...');
-              const txHash = await claimFromFaucet(wallet);
-              console.log('✅ Faucet claim successful:', txHash);
-              
-              // Success - refresh balance automatically after 5 seconds
-              setTimeout(() => loadBalance(walletAddress), 5000);
-              
-              AlertManager.alert(
-                'Success!',
-                '₹100 is being added to your wallet. Your balance will update in a few seconds.',
-                undefined,
-                { type: 'success' }
-              );
-            } catch (error: any) {
-              console.error('Add money error:', error);
-              
-              let errorMessage = error.message || 'Failed to add money';
-              
-              // Check if error already contains formatted time
-              if (error.message?.includes('wait') && (error.message?.includes('h ') || error.message?.includes('m'))) {
-                errorMessage = error.message;
-              } else if (error.message?.includes('wait 24 hours')) {
-                // Get actual time remaining
-                try {
-                  const timeRemaining = await getTimeUntilNextClaim(walletAddress);
-                  const timeFormatted = formatTimeRemaining(timeRemaining);
-                  errorMessage = `Please wait ${timeFormatted} before claiming again.`;
-                } catch {
-                  errorMessage = 'Please wait 24 hours between claims.';
-                }
-              } else if (error.message?.includes('network') || error.message?.includes('connection')) {
-                errorMessage = 'Please check your internet connection and try again.';
-              }
-              
-              AlertManager.alert('Error', errorMessage, undefined, { type: 'error' });
-            } finally {
-              setLoading(false);
-            }
-          },
-        },
-      ],
-      { type: 'info' }
-    );
   };
 
   if (loading && !walletAddress) {
@@ -329,7 +233,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
         }}
       >
         <LinearGradient
-          colors={[COLORS.primary, COLORS.primaryDark]}
+          colors={[COLORS.nightCard, COLORS.night]}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
           style={styles.balanceCard}
@@ -340,16 +244,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
           <View style={styles.balanceHeader}>
             <View style={styles.balanceLabelContainer}>
               <Text style={styles.balanceIcon}>💰</Text>
-              <Text style={styles.balanceLabel}>Total Balance</Text>
+              <Text style={styles.balanceLabel}>{STELLAR_CONFIG.NETWORK_NAME} balance</Text>
             </View>
           </View>
           
           <View style={styles.balanceAmountContainer}>
-            <Text style={styles.balanceCurrency}>₹</Text>
-            <Text style={styles.balanceAmount}>{parseFloat(balance).toFixed(2)}</Text>
+            <Text style={styles.balanceAmount}>{formatUSDC(balance)}</Text>
           </View>
           
-          <Text style={styles.balanceUsd}>Your digital money balance</Text>
         </LinearGradient>
       </Animated.View>
 
@@ -374,7 +276,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
           <View style={[styles.actionIconContainer, { backgroundColor: COLORS.success + '20' }]}>
             <Text style={styles.actionEmoji}>💰</Text>
           </View>
-          <Text style={styles.actionTitle}>Add Money</Text>
+          <Text style={styles.actionTitle}>Get Test USDC</Text>
         </TouchableOpacity>
 
         <TouchableOpacity

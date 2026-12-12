@@ -1,3 +1,4 @@
+import { formatUSDC } from '../utils/currency';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
@@ -29,7 +30,6 @@ interface PaymentSuccessScreenProps {
       processingTime?: number; // in seconds
       timestamp?: string;
       note?: string;
-      isMerchantPayment?: boolean;
     };
   };
 }
@@ -48,7 +48,6 @@ export const PaymentSuccessScreen: React.FC<PaymentSuccessScreenProps> = ({
     processingTime = 2,
     timestamp,
     note,
-    isMerchantPayment = false,
   } = route.params;
 
   const [currentTime] = useState(
@@ -130,11 +129,9 @@ export const PaymentSuccessScreen: React.FC<PaymentSuccessScreenProps> = ({
     tx_hash: transactionHash,
     from_address: fromAddress,
     to_address: recipientAddress,
-    amount: amount, // Amount is already in INR (1:1 with tokens)
+    amount: amount,
     status: 'success',
     created_at: new Date().toISOString(),
-    merchant_name: isMerchantPayment ? recipientName : undefined,
-    transaction_type: isMerchantPayment ? 'merchant' : 'personal',
   };
 
   return (
@@ -160,7 +157,7 @@ export const PaymentSuccessScreen: React.FC<PaymentSuccessScreenProps> = ({
               <Text style={styles.checkmark}>✓</Text>
             </View>
             <Text style={styles.successTitle}>Payment Successful</Text>
-            <Text style={styles.amountText}>₹{amount}</Text>
+            <Text style={styles.amountText}>{formatUSDC(amount)}</Text>
           </Animated.View>
 
           {/* Receipt Card - Wrapped for receipt capture */}
@@ -174,14 +171,14 @@ export const PaymentSuccessScreen: React.FC<PaymentSuccessScreenProps> = ({
             <View ref={receiptRef} collapsable={false} style={styles.receiptCard}>
               {/* Receipt Header with App Name */}
               <View style={styles.receiptHeader}>
-                <Text style={styles.receiptAppName}>💳 C-Pay</Text>
+                <Text style={styles.receiptAppName}>Aaroh</Text>
                 <Text style={styles.receiptStatus}>✓ Payment Successful</Text>
               </View>
 
               {/* Amount - Prominent Display */}
               <View style={styles.receiptAmountSection}>
                 <Text style={styles.receiptAmountLabel}>AMOUNT PAID</Text>
-                <Text style={styles.receiptAmountValue}>₹{amount}</Text>
+                <Text style={styles.receiptAmountValue}>{formatUSDC(amount)}</Text>
               </View>
 
               <View style={styles.receiptDivider} />

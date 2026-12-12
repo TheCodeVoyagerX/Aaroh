@@ -1,6 +1,7 @@
 import * as LocalAuthentication from 'expo-local-authentication';
 import { Platform } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getWallet } from '../services/wallet';
+import { AlertManager } from './alert';
 
 // Store reference to PIN dialog functions (will be set by the component)
 let showPINDialog: ((title: string, message: string) => Promise<string | null>) | null = null;
@@ -11,34 +12,15 @@ export function setPINDialogHandler(
   showPINDialog = handler;
 }
 
-/**
- * Authenticate user with their app PIN
- * Returns true if PIN matches, false otherwise
- */
-export async function authenticateWithPIN(): Promise<boolean> {
-  try {
-    if (!showPINDialog) {
-      console.error('PIN dialog handler not set');
-      return false;
-    }
+export async function requestSigningWallet() {
+  const pin = await showPINDialog?.('Enter PIN', 'Enter your 6-digit wallet PIN to sign.');
+  if (!pin) return null;
 
-    const inputPin = await showPINDialog(
-      'Enter PIN',
-      'Enter your 6-digit PIN to confirm'
-    );
-
-    if (!inputPin || inputPin.length !== 6) {
-      return false;
-    }
-
-    // Get stored PIN (plain text)
-    const storedPin = await AsyncStorage.getItem('user_pin');
-
-    return inputPin === storedPin;
-  } catch (error) {
-    console.error('PIN authentication error:', error);
-    return false;
+  const wallet = await getWallet(pin);
+  if (!wallet) {
+    AlertManager.alert('Incorrect PIN', 'The wallet could not be unlocked.');
   }
+  return wallet;
 }
 
 /**

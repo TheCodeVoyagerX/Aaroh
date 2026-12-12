@@ -18,17 +18,6 @@ import { AlertManager } from '../utils/alert';
 
 const FONT_SIZES = TYPOGRAPHY.sizes;
 
-// Simple PIN hashing (same as wallet.ts)
-function hashPin(pin: string): string {
-  let hash = 0;
-  for (let i = 0; i < pin.length; i++) {
-    const char = pin.charCodeAt(i);
-    hash = (hash << 5) - hash + char;
-    hash = hash & hash;
-  }
-  return hash.toString(16);
-}
-
 interface ConfirmPINScreenProps {
   navigation: any;
   route: any;
@@ -60,9 +49,7 @@ export const ConfirmPINScreen: React.FC<ConfirmPINScreenProps> = ({
     try {
       // Create wallet with PIN
       const walletAddress = await createWallet(originalPin);
-
-      // Store PIN for payment transactions
-      await AsyncStorage.setItem('user_pin', originalPin);
+      await AsyncStorage.setItem('wallet_address', walletAddress);
 
       // Save user to Supabase
       const { error: dbError } = await supabase.from('users').insert({
@@ -109,19 +96,13 @@ export const ConfirmPINScreen: React.FC<ConfirmPINScreenProps> = ({
         // Save wallet address locally for biometric setup
         await AsyncStorage.setItem('wallet_address', walletAddress);
         
-        // Store PIN for future use (payments, faucet, etc.)
-        await AsyncStorage.setItem('user_pin', originalPin);
         
         // Set biometric as disabled by default
         await AsyncStorage.setItem('biometric_enabled', 'false');
 
-        // Hash the PIN for Supabase storage
-        const pinHash = hashPin(originalPin);
-
         // Save user to Supabase
         const { error: dbError } = await supabase.from('users').insert({
           wallet_address: walletAddress,
-          pin_hash: pinHash,
           biometric_enabled: false,
         });
 
@@ -154,7 +135,7 @@ export const ConfirmPINScreen: React.FC<ConfirmPINScreenProps> = ({
       <View style={styles.content}>
         <View style={styles.header}>
           <Image
-            source={require('../../assets/cpay_logo.png')}
+            source={require('../../assets/splash-icon.png')}
             style={styles.logo}
             resizeMode="contain"
           />

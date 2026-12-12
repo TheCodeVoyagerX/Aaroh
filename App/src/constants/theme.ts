@@ -1,29 +1,29 @@
-// Professional Design System for CryptoPay
-// Modern fintech-inspired theme (Stripe, Revolut, Cash App style)
-
 export const COLORS = {
-  // Primary Brand - Modern Purple
-  primary: '#6C63FF',
-  primaryDark: '#5548E8',
-  primaryLight: '#8B85FF',
-  primaryGradient: ['#6C63FF', '#8B85FF'],
+  night: '#0D171B',
+  nightCard: '#16282B',
+
+  // Brand
+  primary: '#146653',
+  primaryDark: '#0E5142',
+  primaryLight: '#1B7661',
+  primaryGradient: ['#146653', '#1B7661'],
   
-  // Secondary - Complementary Blue
-  secondary: '#00D4FF',
-  accent: '#FF6B9D',
+  // Secondary and accent
+  secondary: '#146653',
+  accent: '#66E8BA',
   
   // Status Colors - Optimized for clarity
-  success: '#00D68F',
+  success: '#12B76A',
   successLight: '#B3FFE6',
   successDark: '#00A86B',
   successBg: '#E8FFF6',
   
-  error: '#FF5C5C',
+  error: '#F04438',
   errorLight: '#FFB3B3',
   errorDark: '#D32F2F',
   errorBg: '#FFE8E8',
   
-  warning: '#FFC107',
+  warning: '#F79009',
   warningLight: '#FFD54F',
   warningDark: '#F57C00',
   warningBg: '#FFF8E1',
@@ -34,7 +34,7 @@ export const COLORS = {
   infoBg: '#E0F7FA',
   
   // Neutral Palette - Sophisticated grays
-  background: '#F8F9FA',
+  background: '#F5F8F7',
   backgroundDark: '#E9ECEF',
   
   surface: '#FFFFFF',
@@ -48,8 +48,8 @@ export const COLORS = {
   borderDark: '#D1D5DB',
   
   // Text Colors - High contrast for readability
-  text: '#1A1A1A',
-  textPrimary: '#1A1A1A',
+  text: '#142322',
+  textPrimary: '#142322',
   textSecondary: '#6B7280',
   textTertiary: '#9CA3AF',
   textDisabled: '#D1D5DB',
@@ -169,16 +169,6 @@ export const ANIMATION = {
     easeOut: 'ease-out',
     easeInOut: 'ease-in-out',
   },
-};
-
-// Blockchain Configuration
-export const BLOCKCHAIN_CONFIG = {
-  RPC_URL: process.env.EXPO_PUBLIC_RPC_URL || 'https://rpc-amoy.polygon.technology',
-  TOKEN_ADDRESS: process.env.EXPO_PUBLIC_TOKEN_ADDRESS || '',
-  CHAIN_ID: parseInt(process.env.EXPO_PUBLIC_CHAIN_ID || '80002'),
-  CHAIN_NAME: 'Polygon Amoy Testnet',
-  EXPLORER_URL: 'https://amoy.polygonscan.com',
-  FAUCET_URL: 'https://faucet.polygon.technology/',
 };
 
 // Helper function for gradient backgrounds

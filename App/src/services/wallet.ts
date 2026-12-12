@@ -1,364 +1,275 @@
+/**
+ * Non-custodial Stellar wallet keystore.
+ *
+ * - Keys: BIP-39 24-word mnemonic → SEP-5 (m/44'/148'/0') ed25519 keypair.
+ * - At rest: scrypt(PIN, salt) → AES-256-GCM encrypted vault in SecureStore (format v2).
+ * - Legacy C-Pay vaults (XOR, format v1) are migrated on first successful unlock.
+ *   The same mnemonic is kept; only the derived address changes (EVM → Stellar).
+ * - The secret key never leaves the device. The sponsor service only receives signed transactions.
+ */
 import * as SecureStore from 'expo-secure-store';
-import { ethers } from 'ethers';
-import { Buffer } from 'buffer';
 import * as Crypto from 'expo-crypto';
+import { Buffer } from 'buffer';
+import { Keypair } from '@stellar/stellar-sdk/base';
+import { scrypt } from '@noble/hashes/scrypt.js';
+import { gcm } from '@noble/ciphers/aes.js';
+import {
+  createMnemonic,
+  deriveAccount,
+  isValidMnemonic,
+  normalizeMnemonic,
+} from './stellar/keys';
 
 const WALLET_KEY = 'cryptopay_wallet';
 const PIN_KEY = 'cryptopay_pin';
 const SALT_KEY = 'cryptopay_pin_salt';
-const ENCRYPTION_KEY = 'cryptopay_encryption_key';
+const ADDRESS_KEY = 'cryptopay_stellar_address';
 const BIOMETRIC_BACKUP_KEY = 'cryptopay_biometric_backup';
+const BIOMETRIC_BACKUP_FLAG = 'cryptopay_biometric_backup_exists';
+const LEGACY_ENCRYPTION_KEY = 'cryptopay_encryption_key';
 
-// Cache for PIN hash to avoid repeated SecureStore reads
-let cachedPinHash: string | null = null;
+// scrypt cost: ~16 MiB memory. Tuned for low-end Android; revisit with device benchmarks.
+const SCRYPT_PARAMS = { N: 2 ** 14, r: 8, p: 1, dkLen: 32 };
 
-export async function createWallet(pin: string): Promise<string> {
+export interface StellarWallet {
+  /** Public key (G...) */
+  address: string;
+  keypair: Keypair;
+}
+
+interface VaultV2 {
+  v: 2;
+  kdf: 'scrypt';
+  N: number;
+  r: number;
+  p: number;
+  salt: string; // base64
+  nonce: string; // base64
+  ct: string; // base64 (AES-256-GCM ciphertext + tag)
+}
+
+interface VaultPlaintext {
+  mnemonic: string;
+  secret: string; // S... (cached so unlock does not re-run BIP-39 PBKDF2)
+}
+
+// ---------------------------------------------------------------------------
+// Encryption helpers
+// ---------------------------------------------------------------------------
+
+const toB64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64');
+const fromB64 = (b64: string) => new Uint8Array(Buffer.from(b64, 'base64'));
+
+function deriveKey(pin: string, salt: Uint8Array, N = SCRYPT_PARAMS.N, r = SCRYPT_PARAMS.r, p = SCRYPT_PARAMS.p) {
+  return scrypt(Buffer.from(pin, 'utf8'), salt, { N, r, p, dkLen: 32 });
+}
+
+function encryptVault(plain: VaultPlaintext, pin: string): string {
+  const salt = Crypto.getRandomBytes(16);
+  const nonce = Crypto.getRandomBytes(12);
+  const key = deriveKey(pin, salt);
+  const data = Buffer.from(JSON.stringify(plain), 'utf8');
+  const ct = gcm(key, nonce).encrypt(data);
+  const vault: VaultV2 = {
+    v: 2,
+    kdf: 'scrypt',
+    N: SCRYPT_PARAMS.N,
+    r: SCRYPT_PARAMS.r,
+    p: SCRYPT_PARAMS.p,
+    salt: toB64(salt),
+    nonce: toB64(nonce),
+    ct: toB64(ct),
+  };
+  return JSON.stringify(vault);
+}
+
+/** Throws if the PIN is wrong (GCM authentication fails). */
+function decryptVault(serialized: string, pin: string): VaultPlaintext {
+  const vault = JSON.parse(serialized) as VaultV2;
+  if (vault.v !== 2) throw new Error('Unsupported wallet format');
+  const key = deriveKey(pin, fromB64(vault.salt), vault.N, vault.r, vault.p);
+  const plain = gcm(key, fromB64(vault.nonce)).decrypt(fromB64(vault.ct));
+  return JSON.parse(Buffer.from(plain).toString('utf8')) as VaultPlaintext;
+}
+
+function isV2(serialized: string): boolean {
+  return serialized.trimStart().startsWith('{');
+}
+
+// ---------------------------------------------------------------------------
+// Legacy (C-Pay v1) support — read-only, used once for migration
+// ---------------------------------------------------------------------------
+
+async function legacyHashPin(pin: string): Promise<string | null> {
+  const salt = await SecureStore.getItemAsync(SALT_KEY);
+  if (!salt) return null;
+  return Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, salt + pin + salt);
+}
+
+async function legacyDecryptMnemonic(encrypted: string, pin: string): Promise<string> {
+  const pinHash = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, pin);
+  const text = Buffer.from(encrypted, 'base64').toString('utf-8');
+  let result = '';
+  for (let i = 0; i < text.length; i++) {
+    result += String.fromCharCode(text.charCodeAt(i) ^ pinHash.charCodeAt(i % pinHash.length));
+  }
+  return result;
+}
+
+/** Verify the PIN against a legacy vault and migrate it to v2. Returns the plaintext or null. */
+async function migrateLegacyVault(encrypted: string, pin: string): Promise<VaultPlaintext | null> {
+  const storedHash = await SecureStore.getItemAsync(PIN_KEY);
+  const pinHash = await legacyHashPin(pin);
+  if (!storedHash || !pinHash || storedHash !== pinHash) return null;
+
+  const mnemonic = normalizeMnemonic(await legacyDecryptMnemonic(encrypted, pin));
+  if (!isValidMnemonic(mnemonic)) return null;
+
+  const account = deriveAccount(mnemonic);
+  const plain: VaultPlaintext = { mnemonic, secret: account.secret };
+  await persistVault(plain, pin, account.publicKey);
+  console.log('Wallet migrated to Stellar keystore (v2)');
+  return plain;
+}
+
+// ---------------------------------------------------------------------------
+// Storage
+// ---------------------------------------------------------------------------
+
+async function persistVault(plain: VaultPlaintext, pin: string, address: string) {
+  await SecureStore.setItemAsync(WALLET_KEY, encryptVault(plain, pin));
+  await SecureStore.setItemAsync(ADDRESS_KEY, address);
+  // v2 does not use a separate PIN hash or salt; the vault itself verifies the PIN.
+  await SecureStore.deleteItemAsync(PIN_KEY);
+  await SecureStore.deleteItemAsync(SALT_KEY);
+  await SecureStore.deleteItemAsync(LEGACY_ENCRYPTION_KEY);
+}
+
+async function storeBiometricBackup(mnemonic: string) {
   try {
-    console.log('Creating wallet...');
-    
-    // Generate new wallet
-    const wallet = ethers.Wallet.createRandom();
-    console.log('Wallet generated:', wallet.address);
-    
-    // Get mnemonic phrase
-    const mnemonic = wallet.mnemonic?.phrase;
-    if (!mnemonic) {
-      throw new Error('Failed to generate mnemonic');
-    }
-    console.log('Mnemonic generated');
-    
-    // Phase 4: Encrypt mnemonic securely with PIN-derived key
-    const encrypted = await encryptMnemonic(mnemonic, pin);
-    console.log('Mnemonic encrypted securely');
-    
-    // Store securely
-    await SecureStore.setItemAsync(WALLET_KEY, encrypted);
-    console.log('Wallet stored');
-    
-    // ✅ NEW: Store biometric backup for PIN recovery
-    // This allows users to recover wallet if they forget PIN
-    try {
-      await SecureStore.setItemAsync(
-        BIOMETRIC_BACKUP_KEY,
-        mnemonic // Store plain mnemonic, will be protected when user enables biometric in BiometricSetup
-      );
-      console.log('Biometric backup created');
-    } catch (bioError) {
-      // If biometric backup fails, continue anyway
-      // User can still use wallet with PIN, just can't recover if PIN forgotten
-      console.warn('Biometric backup failed:', bioError);
-    }
-    
-    // Phase 4: Hash PIN with salt
-    const pinHash = await hashPin(pin);
-    await SecureStore.setItemAsync(PIN_KEY, pinHash);
-    cachedPinHash = pinHash; // Cache it
-    console.log('PIN hashed and stored');
-    
-    return wallet.address;
+    await SecureStore.setItemAsync(BIOMETRIC_BACKUP_KEY, mnemonic, {
+      requireAuthentication: true,
+      authenticationPrompt: 'Protect your wallet backup',
+    });
+    await SecureStore.setItemAsync(BIOMETRIC_BACKUP_FLAG, '1');
   } catch (error) {
-    console.error('Create wallet error details:', error);
-    throw error;
+    // No biometrics enrolled: the user must back up the recovery phrase manually.
+    await SecureStore.deleteItemAsync(BIOMETRIC_BACKUP_FLAG);
+    console.warn('Biometric backup not available on this device');
   }
 }
 
-export async function getWallet(pin: string): Promise<ethers.HDNodeWallet | null> {
+async function unlock(pin: string): Promise<VaultPlaintext | null> {
+  const stored = await SecureStore.getItemAsync(WALLET_KEY);
+  if (!stored) return null;
+  if (!isV2(stored)) return migrateLegacyVault(stored, pin);
   try {
-    // Phase 4: Verify PIN with secure hash
-    const storedPinHash = await SecureStore.getItemAsync(PIN_KEY);
-    const pinHash = await hashPin(pin);
-    
-    if (!storedPinHash || storedPinHash !== pinHash) {
-      throw new Error('Invalid PIN');
-    }
+    return decryptVault(stored, pin);
+  } catch {
+    return null; // wrong PIN
+  }
+}
 
-    // Retrieve encrypted mnemonic
-    const encrypted = await SecureStore.getItemAsync(WALLET_KEY);
-    if (!encrypted) return null;
+function toWallet(plain: VaultPlaintext): StellarWallet {
+  const keypair = Keypair.fromSecret(plain.secret);
+  return { address: keypair.publicKey(), keypair };
+}
 
-    // Phase 4: Decrypt with PIN-derived key
-    const mnemonic = await decryptMnemonic(encrypted, pin);
-    return ethers.Wallet.fromPhrase(mnemonic);
+// ---------------------------------------------------------------------------
+// Public API (kept compatible with the existing screens)
+// ---------------------------------------------------------------------------
+
+/** Create a new wallet, encrypt it with the PIN, and return the Stellar address (G...). */
+export async function createWallet(pin: string): Promise<string> {
+  const mnemonic = createMnemonic();
+  const account = deriveAccount(mnemonic);
+  await persistVault({ mnemonic, secret: account.secret }, pin, account.publicKey);
+  await storeBiometricBackup(mnemonic);
+  return account.publicKey;
+}
+
+/** Unlock the wallet with the PIN. Returns null if the PIN is wrong or no wallet exists. */
+export async function getWallet(pin: string): Promise<StellarWallet | null> {
+  try {
+    const plain = await unlock(pin);
+    return plain ? toWallet(plain) : null;
   } catch (error) {
-    console.error('Error getting wallet:', error);
+    console.error('Error unlocking wallet:', error);
     return null;
   }
 }
 
+/** Recovery phrase for the backup screen (requires the PIN). */
+export async function getRecoveryPhrase(pin: string): Promise<string | null> {
+  const plain = await unlock(pin);
+  return plain?.mnemonic ?? null;
+}
+
+/** Stellar address without unlocking (stored in plain; it is public information). */
+export async function getStoredAddress(): Promise<string | null> {
+  return SecureStore.getItemAsync(ADDRESS_KEY);
+}
+
 export async function hasWallet(): Promise<boolean> {
   try {
-    const wallet = await SecureStore.getItemAsync(WALLET_KEY);
-    const pin = await SecureStore.getItemAsync(PIN_KEY);
-    console.log('Checking wallet existence:', { hasWallet: !!wallet, hasPin: !!pin });
-    return !!wallet && !!pin;
+    return !!(await SecureStore.getItemAsync(WALLET_KEY));
   } catch (error) {
     console.error('Error checking wallet:', error);
     return false;
   }
 }
 
-// Phase 4: Use secure PIN hashing
 export async function verifyPin(pin: string): Promise<boolean> {
-  try {
-    const storedPinHash = await SecureStore.getItemAsync(PIN_KEY);
-    if (!storedPinHash) return false;
-    
-    const pinHash = await hashPin(pin);
-    const isValid = storedPinHash === pinHash;
-    
-    if (isValid) {
-      cachedPinHash = pinHash; // Cache for next time
-    }
-    
-    return isValid;
-  } catch (error) {
-    console.error('Error verifying PIN:', error);
-    return false;
-  }
+  return (await unlock(pin)) !== null;
 }
 
-/**
- * Change wallet PIN - re-encrypts mnemonic with new PIN
- * This is the ONLY safe way to change PIN without losing wallet access
- */
+/** Re-encrypt the vault with a new PIN. */
 export async function changeWalletPin(oldPin: string, newPin: string): Promise<void> {
-  try {
-    console.log('Starting PIN change process...');
-    
-    // Step 1: Verify old PIN is correct
-    const isValidOldPin = await verifyPin(oldPin);
-    if (!isValidOldPin) {
-      throw new Error('Invalid current PIN');
-    }
-    console.log('Old PIN verified');
-    
-    // Step 2: Decrypt mnemonic with old PIN
-    const encryptedMnemonic = await SecureStore.getItemAsync(WALLET_KEY);
-    if (!encryptedMnemonic) {
-      throw new Error('Wallet not found');
-    }
-    
-    const mnemonic = await decryptMnemonic(encryptedMnemonic, oldPin);
-    console.log('Mnemonic decrypted successfully');
-    
-    // Step 3: Re-encrypt mnemonic with new PIN
-    const newEncryptedMnemonic = await encryptMnemonic(mnemonic, newPin);
-    console.log('Mnemonic re-encrypted with new PIN');
-    
-    // Step 4: Generate new salt for new PIN
-    // Delete old salt to force hashPin to create a new one
-    await SecureStore.deleteItemAsync(SALT_KEY);
-    const newPinHash = await hashPin(newPin);
-    console.log('New PIN hashed with fresh salt');
-    
-    // Step 5: Save everything atomically
-    await SecureStore.setItemAsync(WALLET_KEY, newEncryptedMnemonic);
-    await SecureStore.setItemAsync(PIN_KEY, newPinHash);
-    cachedPinHash = newPinHash; // Update cache
-    
-    console.log('✅ PIN changed successfully');
-  } catch (error) {
-    console.error('Error changing wallet PIN:', error);
-    throw error;
-  }
+  const plain = await unlock(oldPin);
+  if (!plain) throw new Error('Invalid current PIN');
+  await persistVault(plain, newPin, toWallet(plain).address);
 }
 
-// Phase 4: Secure PIN hashing with SHA-256 and salt
-async function hashPin(pin: string): Promise<string> {
-  try {
-    // Get or generate salt
-    let salt = await SecureStore.getItemAsync(SALT_KEY);
-    
-    if (!salt) {
-      // Generate new salt (32 bytes = 64 hex characters)
-      salt = await Crypto.digestStringAsync(
-        Crypto.CryptoDigestAlgorithm.SHA256,
-        Date.now().toString() + Math.random().toString()
-      );
-      await SecureStore.setItemAsync(SALT_KEY, salt);
-    }
-    
-    // Hash PIN with salt using SHA-256
-    const hash = await Crypto.digestStringAsync(
-      Crypto.CryptoDigestAlgorithm.SHA256,
-      salt + pin + salt // Salt prefix and suffix
-    );
-    
-    return hash;
-  } catch (error) {
-    console.error('Error hashing PIN:', error);
-    throw new Error('Failed to hash PIN');
-  }
-}
-
-// Phase 4: Secure encryption for mnemonic using AES-like approach
-async function encryptMnemonic(mnemonic: string, pin: string): Promise<string> {
-  try {
-    // Derive encryption key from PIN using SHA-256
-    const pinHash = await Crypto.digestStringAsync(
-      Crypto.CryptoDigestAlgorithm.SHA256,
-      pin
-    );
-    
-    // XOR-based encryption (simple but more secure than base64)
-    // For production, use expo-crypto or react-native-aes-crypto
-    const encrypted = xorEncrypt(mnemonic, pinHash);
-    return Buffer.from(encrypted).toString('base64');
-  } catch (error) {
-    console.error('Error encrypting mnemonic:', error);
-    throw new Error('Failed to encrypt mnemonic');
-  }
-}
-
-async function decryptMnemonic(encrypted: string, pin: string): Promise<string> {
-  try {
-    // Derive same encryption key from PIN
-    const pinHash = await Crypto.digestStringAsync(
-      Crypto.CryptoDigestAlgorithm.SHA256,
-      pin
-    );
-    
-    // Decrypt
-    const encryptedBuffer = Buffer.from(encrypted, 'base64').toString('utf-8');
-    return xorEncrypt(encryptedBuffer, pinHash);
-  } catch (error) {
-    console.error('Error decrypting mnemonic:', error);
-    throw new Error('Failed to decrypt mnemonic');
-  }
-}
-
-// XOR encryption helper (simple but better than base64)
-function xorEncrypt(text: string, key: string): string {
-  let result = '';
-  for (let i = 0; i < text.length; i++) {
-    result += String.fromCharCode(
-      text.charCodeAt(i) ^ key.charCodeAt(i % key.length)
-    );
-  }
-  return result;
-}
-
-// For development: Clear wallet data (use carefully!)
 export async function clearWallet(): Promise<void> {
-  try {
-    await SecureStore.deleteItemAsync(WALLET_KEY);
-    await SecureStore.deleteItemAsync(SALT_KEY);
-    await SecureStore.deleteItemAsync(ENCRYPTION_KEY);
-    await SecureStore.deleteItemAsync(BIOMETRIC_BACKUP_KEY);
-    cachedPinHash = null; // Clear cache
-    await SecureStore.deleteItemAsync(PIN_KEY);
-    console.log('Wallet cleared successfully');
-  } catch (error) {
-    console.error('Error clearing wallet:', error);
+  for (const key of [
+    WALLET_KEY,
+    PIN_KEY,
+    SALT_KEY,
+    ADDRESS_KEY,
+    LEGACY_ENCRYPTION_KEY,
+    BIOMETRIC_BACKUP_KEY,
+    BIOMETRIC_BACKUP_FLAG,
+  ]) {
+    await SecureStore.deleteItemAsync(key);
   }
 }
 
-/**
- * Recover wallet using biometric authentication (Face ID/Fingerprint)
- * This is used when user forgets their PIN
- * Returns the mnemonic if successful, allowing user to set a new PIN
- */
+/** Read the biometric-protected mnemonic (triggers Face ID / fingerprint). */
 export async function recoverWalletWithBiometric(): Promise<string | null> {
   try {
-    console.log('Attempting biometric wallet recovery...');
-    
-    // Try to retrieve biometric-protected mnemonic
-    // This will automatically trigger Face ID/Fingerprint prompt
-    const mnemonic = await SecureStore.getItemAsync(
-      BIOMETRIC_BACKUP_KEY,
-      {
-        authenticationPrompt: 'Unlock wallet to reset PIN',
-        requireAuthentication: true
-      }
-    );
-    
-    if (!mnemonic) {
-      console.log('No biometric backup found');
-      return null;
-    }
-    
-    console.log('✅ Wallet recovered with biometric authentication');
-    return mnemonic;
+    const mnemonic = await SecureStore.getItemAsync(BIOMETRIC_BACKUP_KEY, {
+      requireAuthentication: true,
+      authenticationPrompt: 'Unlock wallet to reset PIN',
+    });
+    return mnemonic ? normalizeMnemonic(mnemonic) : null;
   } catch (error: any) {
-    console.error('Biometric recovery error:', error);
-    
-    // User cancelled biometric prompt
-    if (error.message?.includes('cancel') || error.message?.includes('Authentication canceled')) {
-      throw new Error('Authentication cancelled');
-    }
-    
-    // Biometric authentication failed
-    if (error.message?.includes('failed') || error.message?.includes('not recognized')) {
-      throw new Error('Biometric authentication failed. Please try again.');
-    }
-    
-    // No biometric backup available
-    if (error.message?.includes('not found') || error.message?.includes('no entry')) {
-      throw new Error('No biometric backup available. Wallet was created without biometric support.');
-    }
-    
-    // Generic error
-    throw new Error('Failed to recover wallet. Please contact support.');
+    const message: string = error?.message ?? '';
+    if (message.toLowerCase().includes('cancel')) throw new Error('Authentication cancelled');
+    throw new Error('Biometric authentication failed. Please try again.');
   }
 }
 
-/**
- * Check if biometric backup is available for recovery
- */
+/** Checks a flag only, so it does not trigger a biometric prompt. */
 export async function hasBiometricBackup(): Promise<boolean> {
-  try {
-    // Just check if the key exists (don't retrieve it - that would trigger biometric)
-    const backup = await SecureStore.getItemAsync(BIOMETRIC_BACKUP_KEY);
-    return !!backup;
-  } catch (error) {
-    return false;
-  }
+  return (await SecureStore.getItemAsync(BIOMETRIC_BACKUP_FLAG)) === '1';
 }
 
-/**
- * Re-create wallet from recovered mnemonic with new PIN
- * Used after successful biometric recovery
- */
+/** Restore from a recovery phrase with a new PIN. Returns the Stellar address. */
 export async function recreateWalletFromMnemonic(mnemonic: string, newPin: string): Promise<string> {
-  try {
-    console.log('Recreating wallet from mnemonic...');
-    
-    // Validate mnemonic
-    const wallet = ethers.Wallet.fromPhrase(mnemonic);
-    const walletAddress = wallet.address;
-    console.log('Wallet recreated:', walletAddress);
-    
-    // Encrypt mnemonic with new PIN
-    const encrypted = await encryptMnemonic(mnemonic, newPin);
-    await SecureStore.setItemAsync(WALLET_KEY, encrypted);
-    
-    // Delete old PIN salt to force new one
-    await SecureStore.deleteItemAsync(SALT_KEY);
-    
-    // Hash new PIN with fresh salt
-    const pinHash = await hashPin(newPin);
-    await SecureStore.setItemAsync(PIN_KEY, pinHash);
-    cachedPinHash = pinHash;
-    
-    // Update biometric backup with same mnemonic (already exists, but refresh)
-    try {
-      await SecureStore.setItemAsync(
-        BIOMETRIC_BACKUP_KEY,
-        mnemonic,
-        {
-          requireAuthentication: true,
-          authenticationPrompt: 'Secure your wallet with biometric authentication'
-        }
-      );
-      console.log('Biometric backup updated');
-    } catch (bioError) {
-      console.warn('Biometric backup update failed:', bioError);
-    }
-    
-    console.log('✅ Wallet recreated successfully with new PIN');
-    return walletAddress;
-  } catch (error) {
-    console.error('Error recreating wallet:', error);
-    throw new Error('Failed to recreate wallet');
-  }
+  const normalized = normalizeMnemonic(mnemonic);
+  if (!isValidMnemonic(normalized)) throw new Error('Invalid recovery phrase');
+  const account = deriveAccount(normalized);
+  await persistVault({ mnemonic: normalized, secret: account.secret }, newPin, account.publicKey);
+  await storeBiometricBackup(normalized);
+  return account.publicKey;
 }

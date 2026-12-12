@@ -34,35 +34,30 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ navigation }
         {/* Header */}
         <View style={styles.header}>
           <Image
-            source={require('../../assets/cpay_logo.png')}
+            source={require('../../assets/splash-icon.png')}
             style={styles.logo}
             resizeMode="contain"
           />
-          <Text style={styles.title}>C-Pay</Text>
-          <Text style={styles.subtitle}>Pay with crypto, simple as UPI</Text>
+          <Text style={styles.title}>Aaroh</Text>
+          <Text style={styles.subtitle}>Trade from a wallet you control.</Text>
         </View>
 
         {/* Features */}
         <View style={styles.featuresContainer}>
           <FeatureItem 
             icon="🔒" 
-            title="Secure & Private" 
-            description="Your wallet, your keys. All data encrypted locally."
+            title="Self-custody"
+            description="Your wallet keys stay on your device."
           />
           <FeatureItem 
             icon="⚡" 
-            title="Instant Payments" 
-            description="Scan QR, tap pay. Transactions in seconds."
+            title="Stellar Payments"
+            description="Send testnet USDC to a Stellar address or scan a payment QR."
           />
           <FeatureItem 
             icon="🆓" 
-            title="Gasless Payments" 
-            description="We cover network fees. You just send money in ₹."
-          />
-          <FeatureItem 
-            icon="📱" 
-            title="Simple UX" 
-            description="Scan, authenticate, done. Just like UPI."
+            title="Testnet Funding"
+            description="Get test XLM for network fees and test USDC for transfers."
           />
         </View>
 

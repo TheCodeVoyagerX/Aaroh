@@ -29,6 +29,8 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ navigation }) => {
       // Wait 2 seconds to show splash
       await new Promise(resolve => setTimeout(resolve, 2000));
       
+      await AsyncStorage.removeItem('user_pin');
+
       // Check if user has already created wallet
       const walletExists = await hasWallet();
       console.log('Wallet exists:', walletExists);
@@ -59,12 +61,12 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ navigation }) => {
     <View style={styles.container}>
       <View style={styles.logoContainer}>
         <Image
-          source={require('../../assets/cpay_logo.png')}
+          source={require('../../assets/splash-icon.png')}
           style={styles.logo}
           resizeMode="contain"
         />
-        <Text style={styles.title}>C-Pay</Text>
-        <Text style={styles.subtitle}>Pay like UPI, powered by Web3</Text>
+        <Text style={styles.title}>Aaroh</Text>
+        <Text style={styles.subtitle}>Trade from a wallet you control.</Text>
       </View>
       <View style={styles.loadingContainer}>
         <ActivityIndicator size="small" color={COLORS.card} />
@@ -77,7 +79,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ navigation }) => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: COLORS.primary,
+    backgroundColor: COLORS.night,
     alignItems: 'center',
     justifyContent: 'center',
   },

@@ -1,7 +1,8 @@
+import { isValidStellarAddress } from './stellar/keys';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from './supabase';
 import EventEmitter from 'eventemitter3';
-import { generateCPayId } from '../utils/cpayId';
+import { generateAarohId } from '../utils/aarohId';
 
 // Event emitter for real-time updates
 export const storageEvents = new EventEmitter();
@@ -18,10 +19,6 @@ export interface Transaction {
   // Phase 2: Invisible Rail - Two-tier status system
   internal_status?: 'processing' | 'submitted' | 'confirmed' | 'failed';
   user_visible_status?: 'success' | 'failed';
-  // Transaction type: personal (P2P) or merchant (business payment)
-  transaction_type?: 'personal' | 'merchant';
-  merchant_id?: string; // Reference to merchant if transaction_type is 'merchant'
-  merchant_name?: string; // Business name (for backward compatibility)
   note?: string; // Optional payment note
   sender_name?: string; // Name of the person who sent the payment
   recipient_name?: string; // Name of recipient (person or business)
@@ -80,7 +77,7 @@ async function getOrCreateUser(walletAddress: string, phoneNumber?: string, disp
     }
 
     // Create new user
-    const cpayId = phoneNumber && walletAddress ? generateCPayId(phoneNumber, walletAddress) : null;
+    const aarohId = phoneNumber && walletAddress ? generateAarohId(walletAddress) : null;
     
     const { data: newUser, error: insertError } = await supabase
       .from('users')
@@ -88,7 +85,7 @@ async function getOrCreateUser(walletAddress: string, phoneNumber?: string, disp
         wallet_address: walletAddress,
         phone_number: phoneNumber || null,
         display_name: displayName || null,
-        cpay_id: cpayId, // Save C-Pay ID to database
+        cpay_id: aarohId, // Save Aaroh ID to database
       })
       .select('id')
       .single();
@@ -118,7 +115,6 @@ export async function saveTransaction(tx: Transaction): Promise<void> {
       created_at: tx.created_at || new Date().toISOString(),
       id: tx.id || tx.tx_hash,
       transaction_id: tx.transaction_id || generateTransactionId(),
-      transaction_type: tx.transaction_type || 'personal',
     };
     
     txs.unshift(txWithTime);
@@ -155,19 +151,16 @@ export async function saveTransaction(tx: Transaction): Promise<void> {
       const { data, error } = await supabase.from('transactions').insert({
         user_id: userId,
         transaction_id: transactionId,
-        transaction_type: tx.transaction_type || 'personal',
-        merchant_id: tx.merchant_id || null,
         tx_hash: tx.tx_hash,
         to_address: tx.to_address,
         from_address: tx.from_address || '',
-        amount: parseFloat(tx.amount),
+        amount: tx.amount,
         status: tx.status,
         internal_status: tx.internal_status || 'processing',
         user_visible_status: tx.user_visible_status || 'success',
-        merchant_name: tx.merchant_name,
         note: tx.note || null,
         sender_name: senderName || null,
-        recipient_name: tx.recipient_name || tx.merchant_name || null,
+        recipient_name: tx.recipient_name || null,
         // Use current timestamp - Supabase will store in UTC
         created_at: new Date().toISOString(),
         submitted_at: tx.submitted_at || new Date().toISOString(),
@@ -198,7 +191,11 @@ export async function getTransactions(): Promise<Transaction[]> {
   try {
     // Get from local storage first (always available)
     const local = await AsyncStorage.getItem('transactions');
-    const localTxs = local ? JSON.parse(local) : [];
+    const storedTransactions: Transaction[] = local ? JSON.parse(local) : [];
+    // Legacy Polygon history remains in storage but cannot be displayed as USDC.
+    const isStellarTransaction = (tx: Transaction) =>
+      isValidStellarAddress(tx.from_address) && isValidStellarAddress(tx.to_address);
+    const localTxs = storedTransactions.filter(isStellarTransaction);
     
     console.log(`📦 Loaded ${localTxs.length} transactions from local storage`);
 
@@ -236,7 +233,7 @@ export async function getTransactions(): Promise<Transaction[]> {
         mergedTxs.sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
         
         // Update local cache with merged data
-        await AsyncStorage.setItem('transactions', JSON.stringify(mergedTxs));
+        await AsyncStorage.setItem('transactions', JSON.stringify([...mergedTxs, ...storedTransactions.filter(tx => !isStellarTransaction(tx))]));
         return mergedTxs;
       }
     } catch (supabaseError) {

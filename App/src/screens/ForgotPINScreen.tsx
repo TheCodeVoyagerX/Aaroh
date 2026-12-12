@@ -19,7 +19,7 @@ import { isBiometricAvailable, getBiometricType } from '../utils/biometric';
 import { PINInput } from '../components/PINInput';
 import { COLORS, SPACING, TYPOGRAPHY } from '../constants/theme';
 import { AlertManager } from '../utils/alert';
-import { generateCPayId } from '../utils/cpayId';
+import { generateAarohId } from '../utils/aarohId';
 
 const FONT_SIZES = TYPOGRAPHY.sizes;
 
@@ -149,13 +149,13 @@ export const ForgotPINScreen: React.FC<ForgotPINScreenProps> = ({ navigation }) 
 
         const walletAddress = await recreateWalletFromMnemonic(recoveredMnemonic, newPin);
 
-        // Get phone number to generate C-Pay ID
+        // Get phone number to generate Aaroh ID
         const phoneNumber = await AsyncStorage.getItem('phone_number');
-        const displayId = phoneNumber ? generateCPayId(phoneNumber, walletAddress) : `${walletAddress.slice(0, 6)}...${walletAddress.slice(-4)}`;
+        const displayId = phoneNumber ? generateAarohId(walletAddress) : `${walletAddress.slice(0, 6)}...${walletAddress.slice(-4)}`;
 
         AlertManager.alert(
           '🎉 PIN Reset Successful',
-          `Your new PIN has been set!\n\nC-Pay ID: ${displayId}`,
+          `Your new PIN has been set!\n\nAaroh ID: ${displayId}`,
           [
             {
               text: 'Login',

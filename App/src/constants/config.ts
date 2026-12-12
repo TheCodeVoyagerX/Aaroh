@@ -1,58 +1,36 @@
-import Constants from 'expo-constants';
+import { Networks } from '@stellar/stellar-sdk/base';
 
-// Get environment variables with fallback to Constants.expoConfig.extra
-const getEnvVar = (key: string, fallback: string = ''): string => {
-  // Try process.env first (works in development)
-  const processEnv = process.env[key];
-  if (processEnv) return processEnv;
-  
-  // Try Constants.expoConfig.extra (works in production builds)
-  const extraConfig = Constants.expoConfig?.extra?.[key];
-  if (extraConfig) return extraConfig;
-  
-  return fallback;
+export type StellarNetwork = 'testnet' | 'public';
+
+const NETWORK: StellarNetwork =
+  process.env.EXPO_PUBLIC_STELLAR_NETWORK === 'public' ? 'public' : 'testnet';
+
+// Circle USDC issuers (https://developers.circle.com/stablecoins/usdc-contract-addresses)
+const USDC_ISSUERS: Record<StellarNetwork, string> = {
+  testnet: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
+  public: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN',
 };
 
-// Blockchain Configuration
-export const BLOCKCHAIN_CONFIG = {
-  RPC_URL: getEnvVar('EXPO_PUBLIC_RPC_URL', 'https://rpc-amoy.polygon.technology'),
-  TOKEN_ADDRESS: getEnvVar('EXPO_PUBLIC_TOKEN_ADDRESS', '0x98BE2863435E05d9E6FF8A488A54Be9aA2a0469b'),
-  RELAYER_URL: getEnvVar('EXPO_PUBLIC_RELAYER_URL', 'https://cryptopay-relayer.onrender.com'),
-  CHAIN_ID: parseInt(getEnvVar('EXPO_PUBLIC_CHAIN_ID', '80002')),
-  CHAIN_NAME: 'Polygon Amoy Testnet',
-  EXPLORER_URL: 'https://amoy.polygonscan.com',
-  FAUCET_URL: 'https://faucet.polygon.technology/',
+const DEFAULT_HORIZON: Record<StellarNetwork, string> = {
+  testnet: 'https://horizon-testnet.stellar.org',
+  public: 'https://horizon.stellar.org',
 };
 
-// Legacy export for backward compatibility
-export const CONFIG = BLOCKCHAIN_CONFIG;
-
-// Theme
-export const COLORS = {
-  primary: '#667eea',
-  success: '#00C853',
-  error: '#FF1744',
-  warning: '#FFB300',
-  background: '#F5F5F5',
-  card: '#FFFFFF',
-  text: '#212121',
-  textSecondary: '#757575',
-  border: '#E0E0E0',
+// Stellar configuration (single source of truth for the app)
+export const STELLAR_CONFIG = {
+  NETWORK,
+  NETWORK_NAME: NETWORK === 'public' ? 'Stellar Mainnet' : 'Stellar Testnet',
+  NETWORK_PASSPHRASE: NETWORK === 'public' ? Networks.PUBLIC : Networks.TESTNET,
+  HORIZON_URL: (process.env.EXPO_PUBLIC_HORIZON_URL || DEFAULT_HORIZON[NETWORK]).replace(/\/+$/, ''),
+  /** Fee-sponsor service: activates accounts and pays all network fees (fee-bump). */
+  SPONSOR_URL: (process.env.EXPO_PUBLIC_SPONSOR_URL || '').replace(/\/+$/, ''),
+  /** On-chain settlement asset (non-custodial, USDC on Stellar). */
+  ASSET_CODE: 'USDC',
+  ASSET_ISSUER: process.env.EXPO_PUBLIC_USDC_ISSUER || USDC_ISSUERS[NETWORK],
+  ASSET_DECIMALS: 7,
+  EXPLORER_URL: `https://stellar.expert/explorer/${NETWORK}`,
 };
 
-export const SPACING = {
-  xs: 4,
-  sm: 8,
-  md: 16,
-  lg: 24,
-  xl: 32,
-};
-
-export const FONT_SIZES = {
-  xs: 12,
-  sm: 14,
-  md: 16,
-  lg: 20,
-  xl: 24,
-  xxl: 32,
-};
+export const explorerTxUrl = (hash: string) => `${STELLAR_CONFIG.EXPLORER_URL}/tx/${hash}`;
+export const explorerAccountUrl = (address: string) =>
+  `${STELLAR_CONFIG.EXPLORER_URL}/account/${address}`;

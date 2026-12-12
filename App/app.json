@@ -1,35 +1,35 @@
 {
   "expo": {
-    "name": "C-Pay",
-    "slug": "cryptopay",
+    "name": "Aaroh",
+    "slug": "aaroh",
     "version": "1.0.1",
     "orientation": "portrait",
-    "icon": "./assets/cpay_logo.png",
+    "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "splash": {
-      "image": "./assets/cpay_logo.png",
+      "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#6366f1"
+      "backgroundColor": "#0D171B"
     },
     "assetBundlePatterns": [
       "**/*"
     ],
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.cryptopay.app",
+      "bundleIdentifier": "in.taara.app",
       "buildNumber": "1",
       "infoPlist": {
-        "NSCameraUsageDescription": "C-Pay needs camera access to scan QR codes for payments",
-        "NSLocationWhenInUseUsageDescription": "C-Pay uses your location to secure transactions",
+        "NSCameraUsageDescription": "Aaroh needs camera access to scan QR codes for payments",
+        "NSLocationWhenInUseUsageDescription": "Aaroh uses your location to secure transactions",
         "NSFaceIDUsageDescription": "Use Face ID to quickly and securely access your wallet"
       }
     },
     "android": {
       "adaptiveIcon": {
-        "foregroundImage": "./assets/cpay_logo.png",
-        "backgroundColor": "#6366f1"
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#0D171B"
       },
-      "package": "com.cryptopay.app",
+      "package": "in.taara.app",
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.ACCESS_FINE_LOCATION",
@@ -43,20 +43,20 @@
       ]
     },
     "web": {
-      "favicon": "./assets/cpay_logo.png"
+      "favicon": "./assets/favicon.png"
     },
     "plugins": [
       "expo-secure-store",
       [
         "expo-camera",
         {
-          "cameraPermission": "C-Pay needs camera access to scan QR codes for payments"
+          "cameraPermission": "Aaroh needs camera access to scan QR codes for payments"
         }
       ],
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "C-Pay uses your location to secure transactions"
+          "locationWhenInUsePermission": "Aaroh uses your location to secure transactions"
         }
       ],
       [
@@ -68,21 +68,16 @@
       [
         "expo-media-library",
         {
-          "photosPermission": "Allow C-Pay to save QR codes to your photos.",
-          "savePhotosPermission": "Allow C-Pay to save QR codes to your photos.",
+          "photosPermission": "Allow Aaroh to save QR codes to your photos.",
+          "savePhotosPermission": "Allow Aaroh to save QR codes to your photos.",
           "isAccessMediaLocationEnabled": false
         }
       ],
       "expo-font"
     ],
-    "extra": {
-      "eas": {
-        "projectId": "3c7a4ef7-ad99-42d0-8b88-0ee8e28542c9"
-      },
-      "EXPO_PUBLIC_RPC_URL": "https://rpc-amoy.polygon.technology",
-      "EXPO_PUBLIC_CHAIN_ID": "80002",
-      "EXPO_PUBLIC_TOKEN_ADDRESS": "0x98BE2863435E05d9E6FF8A488A54Be9aA2a0469b",
-      "EXPO_PUBLIC_RELAYER_URL": "https://cryptopay-relayer.onrender.com"
-    }
+    "scheme": [
+      "aaroh",
+      "taara"
+    ]
   }
 }

@@ -11,8 +11,8 @@ import {
 } from 'react-native';
 import { Camera, CameraView } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
-import { parsePaymentQR, validatePaymentQR } from '../utils/qrCode';
-import { getMerchantById, getMerchantByAddress } from '../services/merchant';
+import { parsePaymentQR } from '../utils/qrCode';
+import { isValidStellarAddress } from '../services/stellar/keys';
 import { COLORS, SPACING, FONT_SIZES, BORDER_RADIUS } from '../constants/theme';
 import { Button } from '../components';
 import { AlertManager } from '../utils/alert';
@@ -54,21 +54,20 @@ export const ScanScreen: React.FC<ScanScreenProps> = ({ navigation, route }) => 
 
     try {
       // Check if it's a simple wallet address (legacy format - just wallet address)
-      if (data.startsWith('0x') && data.length === 42) {
+      if (isValidStellarAddress(data)) {
         // Simple wallet address - no name available
         setLoading(false);
         
         navigation.replace('SendMoney', { 
-          recipientAddress: data,
+          recipientAddress: data.trim(),
           recipientName: undefined,
-          isMerchantPayment: false,
           isFromQR: true,
           hideBalance: route?.params?.returnTo !== 'SendMoney'
         });
         return;
       }
 
-      // Try to parse as payment QR code (JSON format with name/amount/merchant details)
+      // Try to parse as payment QR code (JSON format with recipient details)
       const paymentData = parsePaymentQR(data);
 
       if (!paymentData) {
@@ -80,25 +79,14 @@ export const ScanScreen: React.FC<ScanScreenProps> = ({ navigation, route }) => 
         return;
       }
 
-      // Validate payment data
-      const validation = validatePaymentQR(paymentData);
-      if (!validation.valid) {
-        AlertManager.alert('Invalid Payment', validation.error || 'Invalid payment data', [
-          { text: 'Scan Again', onPress: () => { setScanned(false); setLoading(false); } },
-        ]);
-        return;
-      }
-
       setLoading(false);
 
       // Replace current screen to avoid back button going to scan
       navigation.replace('SendMoney', { 
-        recipientAddress: paymentData.merchant,
-        amount: paymentData.amount && paymentData.amount !== '0' ? paymentData.amount : undefined,
+        recipientAddress: paymentData.recipient,
+        amount: Number(paymentData.amount) > 0 ? paymentData.amount : undefined,
         recipientName: paymentData.name,
         note: paymentData.note,
-        merchantId: paymentData.merchantId, // Pass merchant ID for merchant payments
-        isMerchantPayment: !!paymentData.merchantId, // Flag to indicate merchant payment
         isFromQR: true, // Flag to indicate data came from QR scan
         hideBalance: route?.params?.returnTo !== 'SendMoney'
       });
@@ -193,7 +181,7 @@ export const ScanScreen: React.FC<ScanScreenProps> = ({ navigation, route }) => 
         {loading ? (
           <View style={styles.loadingContainer}>
             <ActivityIndicator size="small" color={COLORS.primary} />
-            <Text style={styles.instruction}>Loading merchant details...</Text>
+            <Text style={styles.instruction}>Reading payment request…</Text>
           </View>
         ) : (
           <Text style={styles.instruction}>
