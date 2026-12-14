@@ -15,9 +15,6 @@ interface Transaction {
   from_address?: string;
   amount: string;
   status: 'pending' | 'success' | 'failed';
-  // Phase 2: Invisible Rail - simplified status for UI
-  user_visible_status?: 'success' | 'failed';
-  internal_status?: 'processing' | 'submitted' | 'confirmed' | 'failed';
   failure_reason?: string;
   created_at?: string;
 }
@@ -28,27 +25,10 @@ interface TransactionItemProps {
   currentWallet?: string;
 }
 
-// Helper function to get status configuration
-const getStatusConfig = (status: string, internalStatus?: string) => {
-  // Phase 2: Invisible Rail - Simplified status labels (no blockchain jargon)
+// Status comes from the Stellar network: success and failed are final; pending is unconfirmed.
+const getStatusConfig = (status: string) => {
   switch (status) {
     case 'success':
-      // Show different text based on internal status
-      if (internalStatus === 'confirmed') {
-        return {
-          label: 'Completed',
-          icon: '✓',
-          color: COLORS.successDark,
-          bg: COLORS.successBg,
-        };
-      } else if (internalStatus === 'submitted' || internalStatus === 'processing') {
-        return {
-          label: 'Processing',
-          icon: '⏳',
-          color: COLORS.warningDark,
-          bg: COLORS.warningBg,
-        };
-      }
       return {
         label: 'Completed',
         icon: '✓',
@@ -87,9 +67,7 @@ export const TransactionItem: React.FC<TransactionItemProps> = ({
   const [displayName, setDisplayName] = useState<string>('Loading...');
   const isReceived = transaction.to_address?.toLowerCase() === currentWallet?.toLowerCase();
   
-  // Phase 2: Use user_visible_status if available, fallback to status
-  const displayStatus = transaction.user_visible_status || transaction.status;
-  const statusConfig = getStatusConfig(displayStatus, transaction.internal_status);
+  const statusConfig = getStatusConfig(transaction.status);
   
   const formatDate = (dateString: string) => formatDateShort(dateString);
 

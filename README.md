@@ -45,7 +45,7 @@ Order-book trading, bank transfers, fee sponsorship, the Tax Center, and in-app 
 
 ### Current Testnet system
 
-The wallet signs on-device and submits classic Stellar transactions directly to Horizon. Supabase supports the app's profiles, local aliases, and activity. The deployed Soroban vaults operate on the same network through Stellar Asset Contracts. You can inspect and exercise them independently with Stellar CLI.
+The wallet signs on-device and submits classic Stellar transactions directly to Horizon. Supabase stores profiles, verified wallet links, and transfer notes behind row-level security. A wallet is linked to a profile only after it signs a SEP-53 message, and incoming transfers are shown only after Horizon confirms the payment. The deployed Soroban vaults operate on the same network through Stellar Asset Contracts. You can inspect and exercise them independently with Stellar CLI.
 
 ```mermaid
 flowchart LR
@@ -55,7 +55,9 @@ flowchart LR
         UI --> Sign
     end
 
-    UI -->|"Profiles, aliases, activity"| DB[("Supabase demo database")]
+    UI -->|"Phone OTP session, profiles, activity (RLS)"| DB[("Supabase")]
+    Sign -->|"SEP-53 wallet proof"| Fn["link-wallet Edge Function"]
+    Fn --> DB
     UI -->|"Balances and confirmation"| Horizon["Horizon"]
     Sign -->|"Signed classic transaction"| Horizon
     Horizon <--> Ledger["Stellar Testnet"]
@@ -72,7 +74,7 @@ flowchart LR
 | **Mobile** | Expo, React Native, and TypeScript for onboarding, wallet screens, scanning, and receipts. | [`App/`](App/) |
 | **Keys and signing** | Stellar SDK and SEP-5 for key derivation, with scrypt and AES-256-GCM for the local vault in Expo SecureStore. | [Wallet](App/src/services/wallet.ts) · [Key derivation](App/src/services/stellar/keys.ts) |
 | **Classic Stellar** | Horizon for account reads and signed transaction submission. QR requests bind the recipient and amount to the Stellar network and USDC issuer. | [Payments](App/src/services/blockchain.ts) · [QR format](App/src/utils/qrCode.ts) |
-| **Profiles and activity** | Supabase and PostgreSQL for profiles, Aaroh ID lookups, and the app's activity view. The chain supplies transaction confirmation. | [Demo schema](App/supabase_schema.sql) |
+| **Profiles and activity** | Supabase Auth (phone OTP), PostgreSQL with row-level security, and an Edge Function that links wallets after a SEP-53 signature check. Exact-match Aaroh ID lookup; no phone numbers, PINs, or keys in the database. Horizon confirms every payment shown. | [Migrations](supabase/migrations/) · [RLS tests](supabase/tests/rls.test.sql) · [link-wallet](supabase/functions/link-wallet/index.ts) |
 | **Smart contracts** | Rust, Soroban SDK, and Stellar RPC. The factory creates a vault with a named owner, keeper, and allowed asset pair. | [Strategy Vault](contracts/strategy-vault/) · [Vault Factory](contracts/vault-factory/) |
 
 A **trustline** lets an account hold a specific asset such as Circle USDC. A **keeper** is a service that can trigger a strategy the owner has configured. The vault checks the strategy's timing or trigger price, price freshness, expiry, spending cap, and minimum output before a swap can settle. Only the owner can withdraw or change the keeper.
@@ -160,9 +162,9 @@ flowchart TB
 
 ### Mobile app
 
-Prerequisites are **Node.js 22.19 or newer**, an Android or iOS Expo environment, and a dedicated Supabase project for testing.
+Prerequisites are **Node.js 22.19 or newer**, an Android or iOS Expo environment, and a Supabase project (local with the Supabase CLI and Docker, or hosted).
 
-1. Apply the [demo SQL schema](App/supabase_schema.sql) to your development project. Its table policies are permissive and intended for test data.
+1. Set up the backend from [supabase/](supabase/README.md): apply the migrations and deploy the `link-wallet` Edge Function.
 2. Install dependencies and copy the environment template.
 
    ```sh
@@ -178,9 +180,9 @@ Prerequisites are **Node.js 22.19 or newer**, an Android or iOS Expo environment
    | `EXPO_PUBLIC_SUPABASE_URL` | Your Supabase development project URL |
    | `EXPO_PUBLIC_SUPABASE_ANON_KEY` | That project's publishable or anon key |
    | `EXPO_PUBLIC_STELLAR_NETWORK` | `testnet` |
-   | `EXPO_PUBLIC_DEV_MODE` | `false` for Supabase phone OTP, or `true` for the local test setup |
+   | `EXPO_PUBLIC_DEV_MODE` | `true` only in dev builds, to show the Supabase test phone number |
 
-   Enable phone OTP with a Supabase SMS provider or follow the local test-identity setup in the [mobile guide](App/README.md). The full variable template lives in [`App/.env.example`](App/.env.example).
+   Sign-in always uses Supabase phone OTP. Locally, the test number in [supabase/config.toml](supabase/config.toml) needs no SMS provider. A hosted project needs an SMS provider or test phone numbers. The full variable template lives in [`App/.env.example`](App/.env.example).
 
 4. Start Expo and open the dev server from an Android or iOS device or emulator.
 
@@ -213,7 +215,7 @@ stellar contract build --locked --optimize=false
 
 The contract tests cover owner and keeper roles, scheduled buys, stop-loss and take-profit conditions, stale prices, spending caps, and rollback when swap output falls short.
 
-[CI](.github/workflows/ci.yml) runs the app type-check, an Android bundle export, and a dependency audit. It also runs contract formatting, Clippy, tests, and a Wasm build with Stellar CLI 30.0.1, plus a secret scan, on every push and pull request.
+[CI](.github/workflows/ci.yml) runs on every push and pull request. It type-checks the app, runs its unit tests, exports an Android bundle and audits dependencies. It applies the database migrations and runs the row-level security tests, and type-checks the Edge Function. It also runs contract formatting, Clippy, tests, a Wasm build with Stellar CLI 30.0.1, and a secret scan.
 
 ## Verify on Stellar
 
@@ -237,7 +239,11 @@ App/
   src/screens/          Wallet, profiles, personal transfers, and activity
   src/services/         Local wallet, Horizon, and Supabase integration
   src/utils/            Aaroh ID, QR payloads, and amount formatting
-  supabase_schema.sql   Test database setup
+  tests/                Unit tests (npm test)
+supabase/
+  migrations/           Schema, row-level security, storage policies
+  functions/            link-wallet Edge Function (SEP-53 wallet proof)
+  tests/                Row-level security tests
 contracts/
   strategy-vault/      Owner and keeper policy, deposits, and settlement
   vault-factory/       Factory for independent Strategy Vault instances

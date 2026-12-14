@@ -13,11 +13,10 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
-import { supabase } from '../services/supabase';
+import { updateMyProfile, uploadAvatarFromUri } from '../services/db';
 import { COLORS, SPACING, FONT_SIZES, BORDER_RADIUS, SHADOWS } from '../constants/theme';
 import { Button, LoadingSpinner } from '../components';
 import { AlertManager } from '../utils/alert';
-import { generateAarohId } from '../utils/aarohId';
 
 interface ProfileSetupScreenProps {
   navigation: any;
@@ -25,7 +24,7 @@ interface ProfileSetupScreenProps {
 }
 
 export const ProfileSetupScreen: React.FC<ProfileSetupScreenProps> = ({ navigation, route }) => {
-  const { walletAddress, phoneNumber } = route.params;
+  const { phoneNumber } = route.params;
   const [fullName, setFullName] = useState('');
   const [profilePhoto, setProfilePhoto] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -54,61 +53,6 @@ export const ProfileSetupScreen: React.FC<ProfileSetupScreenProps> = ({ navigati
     }
   };
 
-  const uploadProfilePhoto = async (photoUri: string, address: string): Promise<string | null> => {
-    try {
-      console.log('Uploading profile photo...');
-
-      // Read file as base64
-      const base64 = await fetch(photoUri)
-        .then(res => res.blob())
-        .then(blob => {
-          return new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onloadend = () => {
-              const base64data = reader.result as string;
-              resolve(base64data.split(',')[1]);
-            };
-            reader.onerror = reject;
-            reader.readAsDataURL(blob);
-          });
-        });
-
-      const fileExt = photoUri.split('.').pop()?.split('?')[0] || 'jpg';
-      const fileName = `${address.substring(0, 8)}_${Date.now()}.${fileExt}`;
-      const filePath = `profile-photos/${fileName}`;
-
-      // Convert base64 to array buffer
-      const binaryString = atob(base64);
-      const bytes = new Uint8Array(binaryString.length);
-      for (let i = 0; i < binaryString.length; i++) {
-        bytes[i] = binaryString.charCodeAt(i);
-      }
-
-      // Upload to Supabase Storage
-      const { error: uploadError } = await supabase.storage
-        .from('profile-images')
-        .upload(filePath, bytes.buffer, {
-          contentType: `image/${fileExt}`,
-          upsert: true,
-        });
-
-      if (uploadError) {
-        console.error('Upload error:', uploadError);
-        return null;
-      }
-
-      // Get public URL
-      const { data: urlData } = supabase.storage
-        .from('profile-images')
-        .getPublicUrl(filePath);
-
-      return urlData.publicUrl;
-    } catch (error) {
-      console.error('Error uploading photo:', error);
-      return null;
-    }
-  };
-
   const handleComplete = async () => {
     if (!fullName.trim()) {
       AlertManager.alert('Name Required', 'Please enter your full name to continue.', undefined, { type: 'warning' });
@@ -118,41 +62,19 @@ export const ProfileSetupScreen: React.FC<ProfileSetupScreenProps> = ({ navigati
     try {
       setLoading(true);
 
-      let photoUrl = null;
-
-      // Upload photo if provided
+      // Upload the photo if one was chosen (stored under the user's own folder).
+      let photoUrl: string | null = null;
       if (profilePhoto) {
-        photoUrl = await uploadProfilePhoto(profilePhoto, walletAddress);
+        photoUrl = await uploadAvatarFromUri(profilePhoto);
         if (!photoUrl) {
-          // Save locally if upload fails
           await AsyncStorage.setItem('profile_photo', profilePhoto);
         }
       }
 
-      // Check if phone number is development number
-      const devPhoneNumber = process.env.EXPO_PUBLIC_DEV_PHONE || '+911234567890';
-      const isDevPhone = phoneNumber === devPhoneNumber;
-      
-      // Only save phone number if it's not the development number
-      const phoneToSave = isDevPhone ? null : phoneNumber;
-      
-      // Generate Aaroh ID if not dev phone
-      const aarohId = !isDevPhone ? generateAarohId(walletAddress) : null;
-
-      // Update user profile in database
-      const { error: dbError } = await supabase
-        .from('users')
-        .update({
-          display_name: fullName.trim(),
-          phone_number: phoneToSave, // Will be null for dev phone
-          cpay_id: aarohId, // Save Aaroh ID to database
-          profile_photo_url: photoUrl,
-        })
-        .eq('wallet_address', walletAddress);
-
-      if (dbError) {
-        console.error('Database error:', dbError);
-        // Continue anyway - save locally
+      // Only the display name is stored server-side. The phone number stays in Supabase Auth,
+      // and the Aaroh ID is derived from the linked wallet.
+      if (!(await updateMyProfile({ display_name: fullName.trim() }))) {
+        console.warn('Profile not synced; saved on this device');
       }
 
       // Save locally
@@ -161,8 +83,7 @@ export const ProfileSetupScreen: React.FC<ProfileSetupScreenProps> = ({ navigati
         await AsyncStorage.setItem('profile_photo', photoUrl);
       }
       
-      // Only save phone locally if it's not dev number
-      if (!isDevPhone) {
+      if (phoneNumber) {
         await AsyncStorage.setItem('phone_number', phoneNumber);
       }
 

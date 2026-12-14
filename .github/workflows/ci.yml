@@ -37,6 +37,9 @@ jobs:
       - name: Type-check
         run: npm exec tsc -- --noEmit
 
+      - name: Unit tests
+        run: npm test
+
       - name: Bundle Android (Metro resolves every import)
         run: npx expo export --platform android --output-dir "$RUNNER_TEMP/aaroh-android"
         env:
@@ -44,6 +47,38 @@ jobs:
 
       - name: Dependency audit (fail on critical)
         run: npm audit --omit=dev --audit-level=critical
+
+  database:
+    name: Database (migrations, RLS tests, Edge Functions)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Shared wallet-proof module is identical in app and Edge Function
+        run: cmp App/src/services/stellar/walletProof.ts supabase/functions/_shared/walletProof.ts
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Start local Postgres and apply migrations
+        run: supabase db start
+
+      - name: Row-level security tests
+        run: |
+          psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" \
+            -v ON_ERROR_STOP=1 -q -f supabase/tests/rls.test.sql
+
+      - name: Schema lint
+        run: supabase db lint --level warning --fail-on error
+
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Type-check Edge Functions
+        working-directory: supabase/functions/link-wallet
+        run: deno check index.ts
 
   contracts:
     name: Soroban contracts (fmt, clippy, test, wasm)

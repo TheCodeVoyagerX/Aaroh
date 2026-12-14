@@ -1,7 +1,8 @@
 import { supabase } from './supabase';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-// Development fallback credentials (always available)
+// Supabase test number shown as a hint in dev builds. It must also be configured as a
+// test OTP in Supabase (supabase/config.toml → [auth.sms.test_otp]); there is no client bypass.
 const DEV_PHONE_NUMBER = process.env.EXPO_PUBLIC_DEV_PHONE || '+911234567890';
 const DEV_OTP = process.env.EXPO_PUBLIC_DEV_OTP || '123456';
 
@@ -119,19 +120,6 @@ export async function sendOTP(phoneNumber: string): Promise<{
       };
     }
 
-    // Local testing bypass requires explicit development configuration.
-    const isDevPhone = process.env.EXPO_PUBLIC_DEV_MODE === 'true' && phoneNumber === DEV_PHONE_NUMBER;
-    
-    if (isDevPhone) {
-      console.log('🔧 Development phone detected - using fallback OTP');
-      await incrementAttempt();
-      return {
-        success: true,
-        verificationId: 'dev-verification-id',
-        remainingAttempts: rateLimitCheck.remainingAttempts - 1,
-      };
-    }
-
     // Production: Use Supabase phone auth
     const { data, error } = await supabase.auth.signInWithOtp({
       phone: phoneNumber,
@@ -174,22 +162,6 @@ export async function verifyOTP(
   error?: string;
 }> {
   try {
-    // Development fallback
-    if (process.env.EXPO_PUBLIC_DEV_MODE === 'true' && verificationId === 'dev-verification-id') {
-      if (otpCode === DEV_OTP) {
-        console.log('🔧 Development OTP verified successfully');
-        return {
-          success: true,
-          phoneNumber: DEV_PHONE_NUMBER,
-        };
-      } else {
-        return {
-          success: false,
-          error: `Invalid OTP. ${DEV_OTP ? 'Check your dev credentials.' : ''}`,
-        };
-      }
-    }
-
     // Production: Verify with Supabase
     const { data, error } = await supabase.auth.verifyOtp({
       phone: verificationId,

@@ -80,6 +80,30 @@ export async function getTransaction(hash: string): Promise<HorizonTransaction |
   }
 }
 
+export interface HorizonPayment {
+  type: string;
+  from?: string;
+  to?: string;
+  asset_type?: string;
+  asset_code?: string;
+  asset_issuer?: string;
+  amount?: string;
+  transaction_successful?: boolean;
+}
+
+/** Payment operations of one transaction. Returns null while the transaction is unknown. */
+export async function getTransactionPayments(hash: string): Promise<HorizonPayment[] | null> {
+  try {
+    const page = await get<{ _embedded: { records: HorizonPayment[] } }>(
+      `/transactions/${hash}/payments?limit=200&include_failed=true`,
+    );
+    return page._embedded.records;
+  } catch (error) {
+    if (error instanceof HorizonError && error.status === 404) return null;
+    throw error;
+  }
+}
+
 export function findAssetBalance(
   account: HorizonAccount | null,
   code: string,

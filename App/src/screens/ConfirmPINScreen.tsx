@@ -11,8 +11,8 @@ import {
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { PINInput } from '../components/PINInput';
-import { createWallet } from '../services/wallet';
-import { supabase } from '../services/supabase';
+import { createWallet, getWallet } from '../services/wallet';
+import { linkWallet } from '../services/db';
 import { COLORS, SPACING, TYPOGRAPHY } from '../constants/theme';
 import { AlertManager } from '../utils/alert';
 
@@ -31,6 +31,17 @@ export const ConfirmPINScreen: React.FC<ConfirmPINScreenProps> = ({
   const [confirmPin, setConfirmPin] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+
+  // Link the new wallet to the signed-in profile (SEP-53 proof). If this fails (offline),
+  // the app retries before the first payment.
+  const linkNewWallet = async (pin: string) => {
+    try {
+      const wallet = await getWallet(pin);
+      if (wallet) await linkWallet(wallet);
+    } catch (error) {
+      console.warn('Wallet link deferred:', error);
+    }
+  };
 
   const handleConfirm = async () => {
     if (confirmPin.length !== 6) {
@@ -51,16 +62,7 @@ export const ConfirmPINScreen: React.FC<ConfirmPINScreenProps> = ({
       const walletAddress = await createWallet(originalPin);
       await AsyncStorage.setItem('wallet_address', walletAddress);
 
-      // Save user to Supabase
-      const { error: dbError } = await supabase.from('users').insert({
-        wallet_address: walletAddress,
-        biometric_enabled: false,
-      });
-
-      if (dbError) {
-        console.error('Database error:', dbError);
-        // Continue even if DB insert fails (offline mode)
-      }
+      await linkNewWallet(originalPin);
 
       // Navigate without showing alert - will show after BiometricSetup
       navigation.replace('ProfileSetup', { 
@@ -100,16 +102,7 @@ export const ConfirmPINScreen: React.FC<ConfirmPINScreenProps> = ({
         // Set biometric as disabled by default
         await AsyncStorage.setItem('biometric_enabled', 'false');
 
-        // Save user to Supabase
-        const { error: dbError } = await supabase.from('users').insert({
-          wallet_address: walletAddress,
-          biometric_enabled: false,
-        });
-
-        if (dbError) {
-          console.error('Database error:', dbError);
-          // Continue even if DB insert fails (offline mode)
-        }
+        await linkNewWallet(originalPin);
 
         // Navigate to profile setup without showing alert
         // Account creation success will be shown after BiometricSetup

@@ -13,9 +13,9 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { sendOTP, verifyOTP, getDevPhoneNumber, getDevOTP, getRemainingAttempts } from '../services/auth';
+import { sendOTP, verifyOTP, signOut, getDevPhoneNumber, getDevOTP, getRemainingAttempts } from '../services/auth';
 import { hasWallet } from '../services/wallet';
-import { supabase } from '../services/supabase';
+import { getMyAccounts } from '../services/db';
 import { COLORS, SPACING, TYPOGRAPHY, BORDER_RADIUS, SHADOWS } from '../constants/theme';
 import { AlertManager } from '../utils/alert';
 
@@ -88,17 +88,6 @@ export const PhoneVerificationScreen: React.FC<PhoneVerificationScreenProps> = (
       formattedPhone = '+91' + formattedPhone;
     }
 
-    // In dev mode, bypass OTP sending but move to OTP stage
-    const isDevMode = process.env.EXPO_PUBLIC_DEV_MODE === 'true';
-    if (isDevMode) {
-      setVerificationId('dev-bypass');
-      setStep('otp');
-      setTimer(30);
-      setCanResend(false);
-      setLoading(false);
-      return;
-    }
-
     const result = await sendOTP(formattedPhone);
 
     if (result.success && result.verificationId) {
@@ -137,22 +126,10 @@ export const PhoneVerificationScreen: React.FC<PhoneVerificationScreenProps> = (
 
     setLoading(true);
 
-    // In dev mode, bypass OTP verification
-    const isDevMode = process.env.EXPO_PUBLIC_DEV_MODE === 'true';
-    const devOTP = process.env.EXPO_PUBLIC_DEV_OTP || '123456';
-    
-    let result;
-    if (isDevMode && otp === devOTP) {
-      // Dev mode bypass - accept dev OTP with any phone number
-      let formattedPhone = phoneNumber.trim();
-      if (!formattedPhone.startsWith('+')) {
-        formattedPhone = '+91' + formattedPhone;
-      }
-      result = { success: true, phoneNumber: formattedPhone };
-    } else {
-      // Normal verification
-      result = await verifyOTP(verificationId, otp);
-    }
+    // Always verify with Supabase Auth: the session it creates is required by the
+    // database's row-level security. For local testing, use a Supabase test number
+    // (supabase/config.toml → [auth.sms.test_otp]) instead of a client-side bypass.
+    const result = await verifyOTP(verificationId, otp);
 
     if (result.success) {
       const verifiedPhone = result.phoneNumber || phoneNumber;
@@ -165,65 +142,33 @@ export const PhoneVerificationScreen: React.FC<PhoneVerificationScreenProps> = (
       
       if (walletExists) {
         // Returning user - verify phone matches stored wallet
-        const storedPhone = await AsyncStorage.getItem('phone_number');
         const walletAddress = await AsyncStorage.getItem('wallet_address');
         
-        // In dev mode, skip strict verification
-        const isDevMode = process.env.EXPO_PUBLIC_DEV_MODE === 'true';
-        
-        if (!isDevMode) {
-          if (storedPhone !== verifiedPhone) {
-            // Phone number doesn't match - this might be a different account
-            AlertManager.alert(
-              'Account Mismatch',
-              'This phone number is not associated with the wallet on this device. Please use the correct phone number or create a new wallet.',
-              [
-                {
-                  text: 'Try Again',
-                  onPress: () => {
-                    setStep('phone');
-                    setOtp('');
-                    setPhoneNumber('');
-                  },
+        // The account behind this phone number must not be linked to a different wallet.
+        const linked = await getMyAccounts();
+        const linkedElsewhere =
+          !!walletAddress && !!linked && linked.length > 0 &&
+          !linked.some((account) => account.public_key === walletAddress);
+        if (linkedElsewhere) {
+          await signOut().catch(() => undefined);
+          AlertManager.alert(
+            'Account Mismatch',
+            'This phone number belongs to an Aaroh account with a different wallet. Use the phone number you registered this wallet with.',
+            [
+              {
+                text: 'Try Again',
+                onPress: () => {
+                  setStep('phone');
+                  setOtp('');
+                  setPhoneNumber('');
                 },
-              ]
-            );
-            setLoading(false);
-            return;
-          }
-          
-          // Verify with database that phone and wallet match
-          const { data: userData, error: dbError } = await supabase
-            .from('users')
-            .select('wallet_address, phone_number')
-            .eq('phone_number', verifiedPhone)
-            .single();
-          
-          if (dbError || !userData) {
-            console.log('No database record found, using local data');
-          } else if (userData.wallet_address !== walletAddress) {
-            AlertManager.alert(
-              'Account Mismatch',
-              'This phone number is associated with a different wallet. Please use the correct phone number.',
-              [
-                {
-                  text: 'Try Again',
-                  onPress: () => {
-                    setStep('phone');
-                    setOtp('');
-                    setPhoneNumber('');
-                  },
-                },
-              ]
-            );
-            setLoading(false);
-            return;
-          }
-        } else {
-          // Dev mode - skip strict verification
-          console.log('Dev mode - skipping phone/wallet verification');
+              },
+            ]
+          );
+          setLoading(false);
+          return;
         }
-        
+
         // Phone and wallet match - allow login
         AlertManager.alert('Welcome Back!', 'Phone verified successfully! ✓', [
           {
@@ -294,12 +239,14 @@ export const PhoneVerificationScreen: React.FC<PhoneVerificationScreenProps> = (
               </View>
             )}
 
-            {/* Development Hint */}
-            <View style={styles.devHint}>
-              <Text style={styles.devHintText}>
-                💡 Hint: Use {getDevPhoneNumber()} with OTP {getDevOTP()} for testing
-              </Text>
-            </View>
+            {/* Development Hint (local Supabase test number only) */}
+            {process.env.EXPO_PUBLIC_DEV_MODE === 'true' && (
+              <View style={styles.devHint}>
+                <Text style={styles.devHintText}>
+                  💡 Hint: Use {getDevPhoneNumber()} with OTP {getDevOTP()} for testing
+                </Text>
+              </View>
+            )}
 
         {/* Input Section */}
         {step === 'phone' ? (
@@ -382,7 +329,7 @@ export const PhoneVerificationScreen: React.FC<PhoneVerificationScreenProps> = (
             {process.env.EXPO_PUBLIC_DEV_MODE === 'true' && (
               <View style={styles.devHint}>
                 <Text style={styles.devHintText}>
-                  🔧 Dev Mode: Use OTP {process.env.EXPO_PUBLIC_DEV_OTP || '123456'}
+                  🔧 Dev Mode: Use OTP {getDevOTP()}
                 </Text>
               </View>
             )}

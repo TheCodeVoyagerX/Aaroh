@@ -59,38 +59,13 @@ export const TransactionHistoryScreen: React.FC<TransactionHistoryScreenProps> =
     // Subscribe to real-time updates from Supabase
     console.log('📡 Subscribing to real-time transaction updates...');
     
+    // Change events are only a signal to reload: getTransactions() re-reads through RLS and
+    // checks incoming rows against Horizon before showing them.
     const channel = supabase
-      .channel('transactions_channel')
-      .on(
-        'postgres_changes',
-        { 
-          event: 'INSERT', 
-          schema: 'public', 
-          table: 'transactions' 
-        },
-        (payload) => {
-          console.log('🆕 New transaction received:', payload.new);
-          setTransactions((prev) => [payload.new as Transaction, ...prev]);
-        }
-      )
-      .on(
-        'postgres_changes',
-        { 
-          event: 'UPDATE', 
-          schema: 'public', 
-          table: 'transactions' 
-        },
-        (payload) => {
-          console.log('🔄 Transaction updated:', payload.new);
-          setTransactions((prev) =>
-            prev.map((tx) =>
-              tx.tx_hash === (payload.new as Transaction).tx_hash
-                ? (payload.new as Transaction)
-                : tx
-            )
-          );
-        }
-      )
+      .channel('transfers_history')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'transfers' }, () => {
+        loadTransactions();
+      })
       .subscribe((status) => {
         console.log('📡 Supabase subscription status:', status);
         if (status === 'SUBSCRIBED') {

@@ -75,9 +75,6 @@
       ],
       "expo-font"
     ],
-    "scheme": [
-      "aaroh",
-      "taara"
-    ]
+    "scheme": "aaroh"
   }
 }

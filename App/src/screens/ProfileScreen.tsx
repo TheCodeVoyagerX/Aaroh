@@ -22,7 +22,8 @@ import QRCode from 'react-native-qrcode-svg';
 import ViewShot from 'react-native-view-shot';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
-import { supabase } from '../services/supabase';
+import { avatarUrl, getMyProfile, uploadAvatarFromUri } from '../services/db';
+import { signOut } from '../services/auth';
 import { isBiometricAvailable, getBiometricType } from '../utils/biometric';
 import { COLORS, SPACING, FONT_SIZES, BORDER_RADIUS, SHADOWS } from '../constants/theme';
 import { STELLAR_CONFIG, explorerAccountUrl } from '../constants/config';
@@ -79,36 +80,14 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
   };
 
   const loadDisplayName = async () => {
-    try {
-      const address = await AsyncStorage.getItem('wallet_address');
-      if (!address) return;
-
-      // Fetch display name from database first
-      const { data, error } = await supabase
-        .from('users')
-        .select('display_name')
-        .eq('wallet_address', address)
-        .single();
-
-      if (!error && data?.display_name) {
-        setDisplayName(data.display_name);
-        // Save to AsyncStorage for offline access
-        await AsyncStorage.setItem('display_name', data.display_name);
-      } else {
-        // Fallback to local storage
-        const localName = await AsyncStorage.getItem('display_name');
-        if (localName) {
-          setDisplayName(localName);
-        }
-      }
-    } catch (error) {
-      console.error('Error loading display name:', error);
-      // Fallback to AsyncStorage
-      const localName = await AsyncStorage.getItem('display_name');
-      if (localName) {
-        setDisplayName(localName);
-      }
+    const profile = await getMyProfile().catch(() => null);
+    if (profile?.display_name) {
+      setDisplayName(profile.display_name);
+      await AsyncStorage.setItem('display_name', profile.display_name);
+      return;
     }
+    const localName = await AsyncStorage.getItem('display_name');
+    if (localName) setDisplayName(localName);
   };
 
   const loadSettings = async () => {
@@ -126,29 +105,14 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
   };
 
   const loadProfilePhoto = async () => {
-    try {
-      const address = await AsyncStorage.getItem('wallet_address');
-      if (!address) return;
-
-      // Fetch profile photo URL from database
-      const { data, error } = await supabase
-        .from('users')
-        .select('profile_photo_url')
-        .eq('wallet_address', address)
-        .single();
-
-      if (!error && data?.profile_photo_url) {
-        setProfilePhoto(data.profile_photo_url);
-      } else {
-        // Fallback to local storage for backwards compatibility
-        const localPhoto = await AsyncStorage.getItem('profile_photo');
-        if (localPhoto) {
-          setProfilePhoto(localPhoto);
-        }
-      }
-    } catch (error) {
-      console.error('Error loading profile photo:', error);
+    const profile = await getMyProfile().catch(() => null);
+    const remote = avatarUrl(profile?.avatar_path);
+    if (remote) {
+      setProfilePhoto(remote);
+      return;
     }
+    const localPhoto = await AsyncStorage.getItem('profile_photo');
+    if (localPhoto) setProfilePhoto(localPhoto);
   };
 
   const handlePickImage = async () => {
@@ -193,93 +157,9 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
   };
 
   const uploadProfilePhoto = async (photoUri: string): Promise<string | null> => {
-    try {
-      const address = await AsyncStorage.getItem('wallet_address');
-      if (!address) {
-        console.error('No wallet address found');
-        return null;
-      }
-
-      console.log('Starting upload for:', photoUri);
-
-      // Read file as base64 for React Native compatibility
-      const base64 = await fetch(photoUri)
-        .then(res => res.blob())
-        .then(blob => {
-          return new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onloadend = () => {
-              const base64data = reader.result as string;
-              // Remove data:image/xxx;base64, prefix
-              resolve(base64data.split(',')[1]);
-            };
-            reader.onerror = reject;
-            reader.readAsDataURL(blob);
-          });
-        });
-
-      // Create unique filename
-      const fileExt = photoUri.split('.').pop()?.split('?')[0] || 'jpg';
-      const fileName = `${address.substring(0, 8)}_${Date.now()}.${fileExt}`;
-      const filePath = `profile-photos/${fileName}`;
-
-      console.log('Uploading to path:', filePath);
-
-      // Convert base64 to array buffer for upload
-      const binaryString = atob(base64);
-      const bytes = new Uint8Array(binaryString.length);
-      for (let i = 0; i < binaryString.length; i++) {
-        bytes[i] = binaryString.charCodeAt(i);
-      }
-
-      // Upload to Supabase Storage
-      const { data: uploadData, error: uploadError } = await supabase.storage
-        .from('profile-images')
-        .upload(filePath, bytes.buffer, {
-          contentType: `image/${fileExt}`,
-          upsert: true,
-        });
-
-      if (uploadError) {
-        console.error('Upload error details:', uploadError);
-        console.error('Error message:', uploadError.message);
-        console.error('Error name:', uploadError.name);
-        return null;
-      }
-
-      console.log('Upload successful:', uploadData);
-
-      // Get public URL
-      const { data: urlData } = supabase.storage
-        .from('profile-images')
-        .getPublicUrl(filePath);
-
-      const publicUrl = urlData.publicUrl;
-      console.log('Public URL:', publicUrl);
-
-      // Update database with photo URL
-      const { error: dbError } = await supabase
-        .from('users')
-        .update({ profile_photo_url: publicUrl })
-        .eq('wallet_address', address);
-
-      if (dbError) {
-        console.error('Database update error:', dbError);
-        // Still return URL even if DB update fails
-      }
-
-      // Also save locally for offline access
-      await AsyncStorage.setItem('profile_photo', publicUrl);
-
-      return publicUrl;
-    } catch (error) {
-      console.error('Error uploading profile photo:', error);
-      if (error instanceof Error) {
-        console.error('Error message:', error.message);
-        console.error('Error stack:', error.stack);
-      }
-      return null;
-    }
+    const url = await uploadAvatarFromUri(photoUri);
+    if (url) await AsyncStorage.setItem('profile_photo', url);
+    return url;
   };
 
   const handleCopyAddress = async () => {
@@ -366,6 +246,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
           text: 'Sign Out',
           style: 'destructive',
           onPress: async () => {
+            await signOut().catch((error) => console.warn('Supabase sign-out failed:', error));
             await AsyncStorage.removeItem('pin_hash');
             await AsyncStorage.removeItem('biometric_enabled');
             await AsyncStorage.removeItem('auth_token');

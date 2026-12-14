@@ -14,3 +14,9 @@ Thumbs.db
 # Local remnants of the retired Polygon projects
 /Blockchain/
 /relayer-service/
+
+# Supabase CLI local state and secrets
+/supabase/.temp/
+/supabase/.branches/
+/supabase/.env
+/supabase/functions/.env

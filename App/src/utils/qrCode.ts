@@ -26,10 +26,9 @@ export function generatePaymentQR(payment: Pick<PaymentQRData, 'recipient' | 'am
 export function parsePaymentQR(qrString: string): PaymentQRData | null {
   try {
     const data = JSON.parse(qrString);
-    // Earlier personal QR codes used the merchant property for the recipient address.
-    const recipient = data?.recipient ?? data?.merchant;
+    const recipient = data?.recipient;
     if (
-      (data?.type !== 'aaroh' && data?.type !== 'taara') ||
+      data?.type !== 'aaroh' ||
       data.network !== STELLAR_CONFIG.NETWORK ||
       data.asset !== STELLAR_CONFIG.ASSET_CODE ||
       data.issuer !== STELLAR_CONFIG.ASSET_ISSUER ||

@@ -85,13 +85,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
       console.log('🔔 Setting up Supabase real-time subscription for:', walletAddress);
       
       supabaseSubscription = supabase
-        .channel('transactions')
+        .channel('transfers_incoming')
         .on(
           'postgres_changes',
           {
             event: 'INSERT',
             schema: 'public',
-            table: 'transactions',
+            table: 'transfers',
             filter: `to_address=eq.${walletAddress}`,
           },
           (payload) => {

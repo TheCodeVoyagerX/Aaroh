@@ -17,6 +17,7 @@ import { isValidStellarAddress } from '../services/stellar/keys';
 import { formatUSDC, isStellarAmount } from '../utils/currency';
 import { getTokenBalance, transferTokens } from '../services/blockchain';
 import { saveTransaction, getUserDisplayName, generateTransactionId } from '../services/storage';
+import { ensureWalletLinked } from '../services/db';
 import { requestSigningWallet } from '../utils/biometric';
 import { getAarohIdByWallet, isValidAarohId, getWalletAddressFromAarohId } from '../utils/aarohId';
 import { COLORS, SPACING, FONT_SIZES, BORDER_RADIUS, SHADOWS } from '../constants/theme';
@@ -202,6 +203,8 @@ export const SendMoneyScreen: React.FC<SendMoneyScreenProps> = ({ navigation, ro
           text: 'Send',
           onPress: async () => {
             if (paymentInProgress.current) return;
+            let pendingWallet: string | undefined;
+            let pendingTransactionId: string | undefined;
             try {
               paymentInProgress.current = true;
 
@@ -228,6 +231,8 @@ export const SendMoneyScreen: React.FC<SendMoneyScreenProps> = ({ navigation, ro
               
               // Generate transaction ID upfront
               const transactionId = generateTransactionId();
+              pendingWallet = wallet.address;
+              pendingTransactionId = transactionId;
               
               navigation.replace('PaymentProcessing', {
                 transactionId: transactionId,
@@ -249,10 +254,7 @@ export const SendMoneyScreen: React.FC<SendMoneyScreenProps> = ({ navigation, ro
               // Calculate processing time
               const processingTime = Math.round((Date.now() - startTime) / 1000);
 
-              // Save transaction locally and sync to Supabase
-              // Get sender's name from AsyncStorage
-              const senderName = await AsyncStorage.getItem('user_name');
-              
+              // Horizon confirmed the payment; record it locally and in Supabase.
               const transactionData = {
                 transaction_id: transactionId,
                 tx_hash: txHash,
@@ -260,15 +262,16 @@ export const SendMoneyScreen: React.FC<SendMoneyScreenProps> = ({ navigation, ro
                 from_address: wallet.address,
                 amount: amount,
                 status: 'success' as const,
-                internal_status: 'confirmed' as const,
                 confirmed_at: new Date().toISOString(),
                 recipient_name: recipientName || undefined,
-                sender_name: senderName || undefined,
                 note: note || undefined, // Separate note field
                 created_at: new Date().toISOString(),
               };
               
-              saveTransaction(transactionData)
+              // The cloud copy needs the wallet linked to the profile (RLS); link it if needed.
+              ensureWalletLinked(wallet)
+                .catch(() => false)
+                .then(() => saveTransaction(transactionData))
                 .then(() => console.log('✅ Transaction saved and synced'))
                 .catch(err => console.error('❌ Transaction save/sync error:', err));
 
@@ -298,6 +301,23 @@ export const SendMoneyScreen: React.FC<SendMoneyScreenProps> = ({ navigation, ro
               
               const pendingHash = error instanceof SubmissionUnconfirmedError ? error.hash : undefined;
               const failureReason = error instanceof Error ? error.message : 'Payment failed. Please try again.';
+
+              // Submitted but not yet confirmed: record it as pending so the status poller
+              // settles it from the chain and the user does not pay twice.
+              if (pendingHash && pendingWallet) {
+                const pendingTransfer = {
+                  transaction_id: pendingTransactionId ?? generateTransactionId(),
+                  tx_hash: pendingHash,
+                  to_address: recipientAddress.trim(),
+                  from_address: pendingWallet,
+                  amount,
+                  status: 'pending' as const,
+                  recipient_name: recipientName || undefined,
+                  note: note || undefined,
+                };
+                saveTransaction(pendingTransfer).catch((err) =>
+                  console.error('Pending transaction save error:', err));
+              }
 
               // Navigate to Failure screen
               navigation.replace('PaymentFailure', {

@@ -14,7 +14,6 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Camera } from 'expo-camera';
 import * as Location from 'expo-location';
 import { isBiometricAvailable, getBiometricType, enableBiometric } from '../utils/biometric';
-import { supabase } from '../services/supabase';
 import { COLORS, SPACING, TYPOGRAPHY, SHADOWS } from '../constants/theme';
 import { AlertManager } from '../utils/alert';
 
@@ -137,19 +136,6 @@ export const BiometricSetupScreen: React.FC<BiometricSetupScreenProps> = ({
       if (success) {
         // Save biometric preference locally
         await AsyncStorage.setItem('biometric_enabled', 'true');
-
-        // Update Supabase (optional - continues if fails)
-        try {
-          const walletAddress = await AsyncStorage.getItem('wallet_address');
-          if (walletAddress) {
-            await supabase
-              .from('users')
-              .update({ biometric_enabled: true })
-              .eq('wallet_address', walletAddress);
-          }
-        } catch (dbError) {
-          console.log('Failed to update Supabase, continuing...', dbError);
-        }
 
         // Navigate directly - biometric is enabled
         await navigateToMainTabs();

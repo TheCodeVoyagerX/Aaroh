@@ -1,6 +1,13 @@
 import { Account, Asset, BASE_FEE, Operation, TransactionBuilder } from '@stellar/stellar-sdk/base';
 import { STELLAR_CONFIG } from '../constants/config';
-import { findAssetBalance, fundTestnetAccount, getTransaction, loadAccount, submitTransaction } from './stellar/horizon';
+import {
+  findAssetBalance,
+  fundTestnetAccount,
+  getTransaction,
+  getTransactionPayments,
+  loadAccount,
+  submitTransaction,
+} from './stellar/horizon';
 import { isValidStellarAddress } from './stellar/keys';
 import { isStellarAmount } from '../utils/currency';
 import type { StellarWallet } from './wallet';
@@ -81,4 +88,41 @@ export async function getTransactionStatus(hash: string): Promise<'success' | 'f
   const transaction = await getTransaction(hash);
   if (!transaction) return 'pending';
   return transaction.successful ? 'success' : 'failed';
+}
+
+/** Converts a decimal amount ("1.5", 1.5, "1.5000000") to stroops for exact comparison. */
+export function toStroops(amount: string | number): bigint | null {
+  const text = typeof amount === 'number' ? amount.toFixed(7) : amount.trim();
+  const match = /^(\d+)(?:\.(\d{1,7}))?$/.exec(text);
+  if (!match) return null;
+  return BigInt(match[1]) * 10_000_000n + BigInt((match[2] ?? '').padEnd(7, '0'));
+}
+
+export type PaymentCheck = 'verified' | 'pending' | 'invalid';
+
+/**
+ * Confirms on-chain that a transaction contains a successful USDC payment with exactly
+ * these parties and amount. Used for transfers recorded by someone else (incoming).
+ */
+export async function verifyPayment(claim: {
+  tx_hash: string;
+  from_address: string;
+  to_address: string;
+  amount: string | number;
+}): Promise<PaymentCheck> {
+  if (!/^[a-f0-9]{64}$/i.test(claim.tx_hash)) return 'invalid';
+  const expected = toStroops(claim.amount);
+  if (expected === null) return 'invalid';
+  const payments = await getTransactionPayments(claim.tx_hash.toLowerCase());
+  if (!payments) return 'pending';
+  const match = payments.some((p) =>
+    p.type === 'payment' &&
+    p.transaction_successful === true &&
+    p.from === claim.from_address &&
+    p.to === claim.to_address &&
+    p.asset_code === STELLAR_CONFIG.ASSET_CODE &&
+    p.asset_issuer === STELLAR_CONFIG.ASSET_ISSUER &&
+    p.amount !== undefined &&
+    toStroops(p.amount) === expected);
+  return match ? 'verified' : 'invalid';
 }

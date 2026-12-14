@@ -1,157 +1,76 @@
+/**
+ * Settles the user's own pending payments from the Stellar network.
+ *
+ * A payment is "pending" only when it was submitted but Horizon did not confirm it in time.
+ * The poller reads the local cache (no Supabase round trip), asks Horizon for each pending
+ * hash, and records the final outcome locally and in Supabase.
+ */
 import { getTransactionStatus } from './blockchain';
-import { updateTransactionStatus, getTransactions } from './storage';
+import { getCachedTransactions, updateTransactionStatus } from './storage';
 
-/**
- * Background service to poll pending transactions and update their status
- * This runs independently and updates Supabase, which triggers real-time updates
- */
+const FAILED_ON_CHAIN = 'The Stellar network rejected this payment.';
+const EXPIRED = 'This payment expired before the network accepted it. No funds were sent.';
+// Payments are built with a 60 s time bound (blockchain.ts), so after this age a payment
+// Horizon has never seen can no longer be included in a ledger.
+const EXPIRY_MS = 5 * 60 * 1000;
 
-let isPolling = false;
-let pollingInterval: NodeJS.Timeout | null = null;
+let pollingInterval: ReturnType<typeof setInterval> | null = null;
+let pollInFlight = false;
 
-/**
- * Check status of a single transaction and update if confirmed
- * Phase 2: Updated to handle internal_status and user_visible_status
- */
-export async function checkTransactionStatus(txHash: string): Promise<void> {
-  try {
-    console.log(`🔍 Checking status for tx: ${txHash.slice(0, 10)}...`);
-    
-    const status = await getTransactionStatus(txHash);
-    
-    if (status === 'success') {
-      console.log(`✅ Transaction ${txHash.slice(0, 10)}... confirmed`);
-      await updateTransactionStatus(
-        txHash,
-        'success',
-        'confirmed',
-        new Date().toISOString()
-      );
-    } else if (status === 'failed') {
-      console.log(`❌ Transaction ${txHash.slice(0, 10)}... failed`);
-      await updateTransactionStatus(
-        txHash,
-        'failed',
-        'failed',
-        undefined,
-        'Transaction failed on blockchain'
-      );
-    } else if (status === 'pending') {
-      console.log(`⏳ Transaction ${txHash.slice(0, 10)}... still pending`);
-    }
-  } catch (error) {
-    console.error('Error checking transaction status:', error);
+/** Checks one transaction and records a final status. Returns the network status. */
+export async function checkTransactionStatus(txHash: string): Promise<'success' | 'failed' | 'pending'> {
+  const status = await getTransactionStatus(txHash);
+  if (status !== 'pending') {
+    await updateTransactionStatus(txHash, status, status === 'failed' ? FAILED_ON_CHAIN : undefined);
   }
+  return status;
 }
 
-/**
- * Poll all pending transactions and update their status
- */
 export async function pollPendingTransactions(): Promise<void> {
+  if (pollInFlight) return;
+  pollInFlight = true;
   try {
-    const transactions = await getTransactions();
-    const pendingTxs = transactions.filter(tx => tx.status === 'pending');
-    
-    if (pendingTxs.length === 0) {
-      console.log('✨ No pending transactions to poll');
-      return;
-    }
-    
-    console.log(`🔄 Polling ${pendingTxs.length} pending transaction(s)...`);
-    
-    // Check each pending transaction
-    for (const tx of pendingTxs) {
-      await checkTransactionStatus(tx.tx_hash);
+    const pending = (await getCachedTransactions()).filter((tx) => tx.status === 'pending' && tx.tx_hash);
+    for (const tx of pending) {
+      const status = await checkTransactionStatus(tx.tx_hash).catch((error) => {
+        console.warn('Status check failed:', error);
+        return null;
+      });
+      const submittedAt = Date.parse(tx.submitted_at || tx.created_at || '');
+      if (status === 'pending' && Number.isFinite(submittedAt) && Date.now() - submittedAt > EXPIRY_MS) {
+        await updateTransactionStatus(tx.tx_hash, 'failed', EXPIRED);
+      }
     }
   } catch (error) {
-    console.error('Error polling pending transactions:', error);
+    console.warn('Pending transaction poll failed:', error);
+  } finally {
+    pollInFlight = false;
   }
 }
 
-/**
- * Start automatic polling of pending transactions
- * Polls every 10 seconds by default
- */
-export function startTransactionPolling(intervalMs: number = 10000): void {
-  if (isPolling) {
-    console.log('⚠️ Transaction polling already running');
-    return;
-  }
-  
-  console.log(`🚀 Starting transaction polling (every ${intervalMs / 1000}s)...`);
-  isPolling = true;
-  
-  // Poll immediately
+export function startTransactionPolling(intervalMs = 15000): void {
+  if (pollingInterval) return;
   pollPendingTransactions();
-  
-  // Then poll at intervals
-  pollingInterval = setInterval(() => {
-    pollPendingTransactions();
-  }, intervalMs);
+  pollingInterval = setInterval(pollPendingTransactions, intervalMs);
 }
 
-/**
- * Stop automatic polling
- */
 export function stopTransactionPolling(): void {
-  if (!isPolling) {
-    return;
-  }
-  
-  console.log('🛑 Stopping transaction polling...');
-  isPolling = false;
-  
   if (pollingInterval) {
     clearInterval(pollingInterval);
     pollingInterval = null;
   }
 }
 
-/**
- * Wait for a specific transaction to be confirmed
- * Returns the final status
- * Phase 2: Updated to handle new status fields
- */
+/** Polls one transaction until it is final or the attempts run out. */
 export async function waitForTransactionConfirmation(
   txHash: string,
-  maxAttempts: number = 60,
-  intervalMs: number = 5000
+  maxAttempts = 60,
+  intervalMs = 5000,
 ): Promise<'success' | 'failed' | 'timeout'> {
-  console.log(`⏰ Waiting for transaction ${txHash.slice(0, 10)}... to confirm`);
-  
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const status = await getTransactionStatus(txHash);
-    
-    if (status === 'success') {
-      console.log(`✅ Transaction confirmed after ${attempt} attempt(s)`);
-      await updateTransactionStatus(
-        txHash,
-        'success',
-        'confirmed',
-        new Date().toISOString()
-      );
-      return 'success';
-    } else if (status === 'failed') {
-      console.log(`❌ Transaction failed after ${attempt} attempt(s)`);
-      await updateTransactionStatus(
-        txHash,
-        'failed',
-        'failed',
-        undefined,
-        'Transaction failed on blockchain'
-      );
-      return 'failed';
-    }
-    
-    // Wait before next attempt
-    await new Promise(resolve => setTimeout(resolve, intervalMs));
+    const status = await checkTransactionStatus(txHash).catch(() => 'pending' as const);
+    if (status !== 'pending') return status;
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
   }
-  
-  // Timeout
-  console.log(`⏰ Transaction ${txHash.slice(0, 10)}... timed out`);
   return 'timeout';
-}
-
-export async function monitorTransaction(txHash: string): Promise<void> {
-  await waitForTransactionConfirmation(txHash, 12, 5000);
 }

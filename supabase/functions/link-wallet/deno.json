@@ -1,0 +1,7 @@
+{
+  "imports": {
+    "@stellar/stellar-sdk/base": "npm:@stellar/stellar-sdk@17.5.0/base",
+    "@supabase/supabase-js": "npm:@supabase/supabase-js@2.89.0",
+    "buffer": "node:buffer"
+  }
+}

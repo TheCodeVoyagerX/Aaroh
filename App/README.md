@@ -12,7 +12,7 @@ cp .env.example .env
 npm start
 ```
 
-Apply [supabase_schema.sql](supabase_schema.sql) to an isolated development project with test data. Its table policies are open for local testing. Set `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` to the project URL and publishable or anon key. For local onboarding, set `EXPO_PUBLIC_DEV_MODE=true` and use the test phone and OTP in [.env.example](.env.example). For normal phone verification, configure a Supabase SMS provider. Profile photo uploads use the optional `profile-images` bucket.
+The backend is the Supabase project in [../supabase](../supabase/README.md): apply its migrations and deploy the `link-wallet` Edge Function, then set `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY`. Sign-in always goes through Supabase phone OTP. For local work, use the test number configured in [supabase/config.toml](../supabase/config.toml) and set `EXPO_PUBLIC_DEV_MODE=true` to show it on the sign-in screen.
 
 ## Test a transfer
 
@@ -21,14 +21,15 @@ Apply [supabase_schema.sql](supabase_schema.sql) to an isolated development proj
 3. Open the [Circle faucet](https://faucet.circle.com/), select **Stellar Testnet**, and fund the sender with test USDC. Pull to refresh.
 4. Send to the recipient's Stellar address, Aaroh ID, or payment QR. Check the receipt in Stellar Expert and refresh the recipient's balance.
 
-Aaroh IDs are app-local aliases. Payment QRs bind the recipient and amount to the configured Stellar network and USDC issuer. Personal QR codes and wallet aliases from the Taara builds still work in Aaroh. C-Pay and merchant payment QRs are retired.
+An Aaroh ID (`aaroh-` plus 12 characters of the public key) resolves only after its owner links the wallet to their profile with a signed message. Payment QRs bind the recipient and amount to the configured Stellar network and USDC issuer. Incoming payments appear in activity only after Horizon confirms the matching on-chain payment.
 
 ## Verify and build
 
 ```sh
 npm exec tsc -- --noEmit
+npm test
 npm exec expo -- export --platform android --output-dir /tmp/aaroh-android
 npm exec expo -- export --platform ios --output-dir /tmp/aaroh-ios
 ```
 
-The Expo slug is `aaroh`. The native application IDs remain `in.taara.app` so a signed update can retain the installed wallet and app data. Both `aaroh://` and the earlier `taara://` are registered. Link the appropriate Aaroh EAS project before making cloud builds and configure its Supabase variables in the corresponding EAS environment. [Expo environment variables](https://docs.expo.dev/eas/environment-variables/)
+The Expo slug is `aaroh`. The native application IDs remain `in.taara.app` so a signed update can retain the installed wallet and app data. The deep-link scheme is `aaroh://`. Link the appropriate Aaroh EAS project before making cloud builds and configure its Supabase variables in the corresponding EAS environment. [Expo environment variables](https://docs.expo.dev/eas/environment-variables/)
