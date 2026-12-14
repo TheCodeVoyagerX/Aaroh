@@ -273,3 +273,57 @@ fn take_profit_requires_trigger_and_pays_only_the_vault() {
         0
     );
 }
+
+#[test]
+fn stop_loss_far_below_creation_price_can_execute() {
+    let fixture = Fixture::new();
+    fixture.enable_and_deposit();
+    let vault = fixture.client();
+    let mut terms = fixture.terms();
+    terms.kind = Kind::StopLoss;
+    terms.interval_secs = 0;
+    // Created at 2.0; owner wants to sell at 1.5 (25% below).
+    terms.trigger_price = Some(15 * PRICE_SCALE / 10);
+    let id = vault.create_strategy(&terms);
+
+    OracleClient::new(&fixture.env, &fixture.oracle).set(&(15 * PRICE_SCALE / 10), &1_000);
+    RouterClient::new(&fixture.env, &fixture.router).set_output(&149);
+    assert_eq!(vault.execute(&id).bought, 149);
+}
+
+#[test]
+fn sip_after_large_drift_needs_owner_confirmation_then_resumes() {
+    let fixture = Fixture::new();
+    fixture.enable_and_deposit();
+    let vault = fixture.client();
+    let id = vault.create_strategy(&fixture.terms());
+
+    // Price drifts 50% before the next run.
+    fixture.time(1_100);
+    OracleClient::new(&fixture.env, &fixture.oracle).set(&(3 * PRICE_SCALE), &1_100);
+    assert_eq!(vault.try_execute(&id), Err(Ok(VaultError::PriceMoved)));
+
+    // The owner re-approves the strategy at the new price; it resumes.
+    vault.update_strategy(&id, &fixture.terms());
+    assert_eq!(vault.strategy(&id).last_price, 3 * PRICE_SCALE);
+    RouterClient::new(&fixture.env, &fixture.router).set_output(&297);
+    assert_eq!(vault.execute(&id).bought, 297);
+}
+
+#[test]
+fn trigger_guard_rejects_a_price_far_beyond_the_trigger() {
+    let fixture = Fixture::new();
+    fixture.enable_and_deposit();
+    let vault = fixture.client();
+    let mut terms = fixture.terms();
+    terms.kind = Kind::StopLoss;
+    terms.interval_secs = 0;
+    terms.trigger_price = Some(18 * PRICE_SCALE / 10);
+    let id = vault.create_strategy(&terms);
+
+    // A manipulated or broken oracle reports 1.0, 44% below the trigger.
+    OracleClient::new(&fixture.env, &fixture.oracle).set(&PRICE_SCALE, &1_000);
+    assert_eq!(vault.try_execute(&id), Err(Ok(VaultError::PriceMoved)));
+    assert_eq!(vault.strategy(&id).spent, 0);
+    assert_eq!(vault.balance(&fixture.sell), 300);
+}

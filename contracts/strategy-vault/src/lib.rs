@@ -9,8 +9,8 @@ const PRICE_SCALE: i128 = 10_000_000;
 const BPS: i128 = 10_000;
 const MAX_PRICE_AGE: u64 = 300;
 const MAX_PRICE_MOVE_BPS: i128 = 2_000;
-const TTL_THRESHOLD: u32 = 17_280;
-const TTL_EXTEND_TO: u32 = 120_960;
+const TTL_THRESHOLD: u32 = 120_960; // ~7 days
+const TTL_EXTEND_TO: u32 = 535_680; // ~31 days, covers a monthly SIP interval
 
 #[contracterror]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -245,12 +245,8 @@ impl StrategyVault {
     pub fn create_strategy(env: Env, terms: StrategyParams) -> Result<u32, VaultError> {
         let config = owner_config(&env)?;
         validate_terms(&env, &config, &terms)?;
-        let oracle = config.oracle.ok_or(VaultError::ExecutionNotConfigured)?;
+        let quote = fresh_quote(&env, &config, &terms)?;
         let now = env.ledger().timestamp();
-        lock(&env);
-        let quote = OracleClient::new(&env, &oracle).quote(&terms.sell_token, &terms.buy_token);
-        check_quote(&quote, now)?;
-        unlock(&env);
 
         let id: u32 = env.storage().instance().get(&Key::NextId).unwrap_or(0);
         let next = id.checked_add(1).ok_or(VaultError::Arithmetic)?;
@@ -280,6 +276,9 @@ impl StrategyVault {
         {
             return Err(VaultError::InvalidStrategy);
         }
+        // An owner update re-approves the current oracle price as the new reference.
+        // This is how a SIP resumes after the market moved more than the guard allows.
+        strategy.last_price = fresh_quote(&env, &config, &terms)?.price;
         strategy.terms = terms;
         save_strategy(&env, id, &strategy);
         emit_strategy(&env, id, &strategy);
@@ -480,6 +479,18 @@ fn emit_strategy(env: &Env, id: u32, strategy: &Strategy) {
     .publish(env);
 }
 
+fn fresh_quote(env: &Env, config: &Config, terms: &StrategyParams) -> VaultResult<Quote> {
+    let oracle = config
+        .oracle
+        .clone()
+        .ok_or(VaultError::ExecutionNotConfigured)?;
+    lock(env);
+    let quote = OracleClient::new(env, &oracle).quote(&terms.sell_token, &terms.buy_token);
+    check_quote(&quote, env.ledger().timestamp())?;
+    unlock(env);
+    Ok(quote)
+}
+
 fn check_quote(quote: &Quote, now: u64) -> VaultResult<()> {
     if quote.price <= 0 || quote.timestamp > now || now - quote.timestamp > MAX_PRICE_AGE {
         return Err(VaultError::PriceInvalid);
@@ -489,7 +500,14 @@ fn check_quote(quote: &Quote, now: u64) -> VaultResult<()> {
 
 fn min_output(strategy: &Strategy, quote: &Quote, now: u64) -> VaultResult<i128> {
     check_quote(quote, now)?;
-    let previous = strategy.last_price;
+    let terms = &strategy.terms;
+    // Manipulation guard: the oracle price must stay within MAX_PRICE_MOVE_BPS of an
+    // owner-approved reference. Triggers use the owner's trigger price; a SIP uses the
+    // price of its last approval or fill.
+    let previous = match terms.kind {
+        Kind::Sip => strategy.last_price,
+        _ => terms.trigger_price.ok_or(VaultError::InvalidStrategy)?,
+    };
     let move_scaled = (quote.price - previous)
         .abs()
         .checked_mul(BPS)
@@ -500,7 +518,6 @@ fn min_output(strategy: &Strategy, quote: &Quote, now: u64) -> VaultResult<i128>
     if move_scaled > limit {
         return Err(VaultError::PriceMoved);
     }
-    let terms = &strategy.terms;
     let due = match terms.kind {
         Kind::Sip => now >= strategy.next_run_at,
         Kind::StopLoss => quote.price <= terms.trigger_price.ok_or(VaultError::InvalidStrategy)?,

@@ -81,36 +81,6 @@ export async function getBiometricType(): Promise<string> {
 }
 
 /**
- * Authenticate user with biometric (for payment confirmation)
- * Returns false if biometrics not available (caller should use PIN fallback)
- */
-export async function authenticateWithBiometric(): Promise<boolean> {
-  try {
-    const hasHardware = await LocalAuthentication.hasHardwareAsync();
-    const isEnrolled = await LocalAuthentication.isEnrolledAsync();
-    
-    // If no biometric available, return false (caller should use PIN)
-    if (!hasHardware || !isEnrolled) {
-      console.log('Biometric not available, PIN required');
-      return false;
-    }
-
-    const result = await LocalAuthentication.authenticateAsync({
-      promptMessage: 'Confirm Payment',
-      fallbackLabel: 'Use Device Credentials',
-      cancelLabel: 'Cancel',
-      disableDeviceFallback: false, // Allow device PIN/pattern
-    });
-
-    return result.success;
-  } catch (error) {
-    console.error('Biometric authentication error:', error);
-    // If error occurs (common in emulators), allow fallback
-    return true;
-  }
-}
-
-/**
  * Authenticate user for unlocking wallet
  * Falls back to device credentials (PIN/pattern) if biometric is not enrolled
  */

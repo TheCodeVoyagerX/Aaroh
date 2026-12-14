@@ -213,6 +213,8 @@ stellar contract build --locked --optimize=false
 
 The contract tests cover owner and keeper roles, scheduled buys, stop-loss and take-profit conditions, stale prices, spending caps, and rollback when swap output falls short.
 
+[CI](.github/workflows/ci.yml) runs the app type-check, an Android bundle export, and a dependency audit. It also runs contract formatting, Clippy, tests, and a Wasm build with Stellar CLI 30.0.1, plus a secret scan, on every push and pull request.
+
 ## Verify on Stellar
 
 | Contract | Contract ID | Deployment transaction | Wasm SHA-256 |

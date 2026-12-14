@@ -1,0 +1,6 @@
+# Historical findings reviewed on 2026-12-14. New leaks still fail CI.
+# Supabase anon key in old eas.json commits: public by design, but rotate it or lock RLS (see docs).
+# PAY_TOKEN_ADDRESS: public Polygon contract address (false positive).
+c047d316366892c4e15dd80e656f7cd70771b3c4:App/eas.json:generic-api-key:38
+0fa28a1d4fe3400b05b338ef79832defaa2e8b5c:App/eas.json:generic-api-key:20
+3b01d2e175a87bdbb7bddac0188902bec1570a4d:relayer-service/README.md:generic-api-key:49
