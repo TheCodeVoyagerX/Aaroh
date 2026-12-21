@@ -57,20 +57,20 @@ jobs:
       - name: Shared wallet-proof module is identical in app and Edge Function
         run: cmp App/src/services/stellar/walletProof.ts supabase/functions/_shared/walletProof.ts
 
-      - uses: supabase/setup-cli@v1
+      - uses: supabase/setup-cli@v3
         with:
-          version: latest
+          version: 3.7.0
 
-      - name: Start local Postgres and apply migrations
-        run: supabase db start
+      - name: Start local Supabase and apply migrations
+        run: supabase start -x studio,mailpit,imgproxy,postgres-meta,logflare,vector,supavisor
 
       - name: Row-level security tests
         run: |
           psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" \
             -v ON_ERROR_STOP=1 -q -f supabase/tests/rls.test.sql
 
-      - name: Schema lint
-        run: supabase db lint --level warning --fail-on error
+      - name: Lint Aaroh schemas
+        run: supabase db lint --schema public,private --level warning --fail-on error
 
       - uses: denoland/setup-deno@v2
         with:
@@ -79,6 +79,14 @@ jobs:
       - name: Type-check Edge Functions
         working-directory: supabase/functions/link-wallet
         run: deno check index.ts
+
+      - name: Test phone OTP and wallet linking through Supabase
+        run: |
+          publishable_key=$(supabase status -o json | jq -er '.PUBLISHABLE_KEY // .ANON_KEY')
+          SUPABASE_TEST_PUBLISHABLE_KEY="$publishable_key" \
+            deno test --no-lock --config supabase/functions/link-wallet/deno.json \
+            --allow-env=SUPABASE_TEST_PUBLISHABLE_KEY --allow-net=127.0.0.1:54321 \
+            supabase/tests/link-wallet.test.ts
 
   contracts:
     name: Soroban contracts (fmt, clippy, test, wasm)

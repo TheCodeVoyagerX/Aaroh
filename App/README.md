@@ -16,10 +16,12 @@ The backend is the Supabase project in [../supabase](../supabase/README.md): app
 
 ## Test a transfer
 
-1. Create two test wallets on separate devices or app installs. Keep each recovery phrase.
-2. Tap **Get Test USDC** on each device. Enter its wallet PIN to activate the Stellar account and establish its trustline.
-3. Open the [Circle faucet](https://faucet.circle.com/), select **Stellar Testnet**, and fund the sender with test USDC. Pull to refresh.
-4. Send to the recipient's Stellar address, Aaroh ID, or payment QR. Check the receipt in Stellar Expert and refresh the recipient's balance.
+1. Set up the [hosted Testnet backend](../supabase/README.md#hosted-project) and configure two distinct phone OTP test identities. From `App/`, build an Android APK with `eas build --platform android --profile preview` using that project's URL and publishable key.
+2. Install the preview APK on two devices or isolated Android profiles. Sign in with a different test identity on each and finish wallet creation. Verify that both show an Aaroh ID. Force-close and reopen the app, then unlock with the PIN and confirm the same wallet and profile are available without another OTP.
+3. Tap **Get Test USDC** on each install. Enter its wallet PIN to activate the Stellar account and establish its USDC trustline. Open the [Circle faucet](https://faucet.circle.com/), select **Stellar Testnet**, and fund the sender with test USDC. Pull to refresh the balance.
+4. Send a small amount to the recipient's Aaroh ID. Open the receipt in Stellar Expert and verify the amount, destination, and USDC issuer. Refresh the recipient's balance and activity and verify the same payment is shown once. Record the build version and public Testnet transaction hash.
+
+If the recipient has no trustline, complete **Get Test USDC** on their install first. If a submission is pending, check its transaction hash before retrying.
 
 An Aaroh ID (`aaroh-` plus 12 characters of the public key) resolves only after its owner links the wallet to their profile with a signed message. Payment QRs bind the recipient and amount to the configured Stellar network and USDC issuer. Incoming payments appear in activity only after Horizon confirms the matching on-chain payment.
 

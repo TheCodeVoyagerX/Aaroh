@@ -33,16 +33,26 @@ It then calls `link_stellar_account` with the service role. A key linked to anot
 
 ## Local development
 
-Requires the [Supabase CLI](https://supabase.com/docs/guides/local-development/cli/getting-started) and Docker.
+Requires [Supabase CLI](https://supabase.com/docs/guides/local-development/cli/getting-started) 3.7.0 and Docker.
 
 ```sh
-supabase start                     # applies migrations; prints the API URL and keys
-supabase functions serve link-wallet
+supabase start                     # applies migrations and starts the Edge Functions runtime
 psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" \
   -v ON_ERROR_STOP=1 -f supabase/tests/rls.test.sql
 ```
 
-Sign in from the app with the test number `+91 1234567890` and code `123456` (`[auth.sms.test_otp]` in `config.toml`). No SMS is sent.
+The local configuration accepts the test numbers `+91 1234567890` and `+91 1234567891`, both with code `123456`. Supabase handles these fixtures without sending SMS. Keep them in test environments.
+
+Run the wallet-link integration test with Deno 2 and `jq` while the local stack is running:
+
+```sh
+SUPABASE_TEST_PUBLISHABLE_KEY="$(supabase status -o json | jq -er '.PUBLISHABLE_KEY // .ANON_KEY')" \
+  deno test --no-lock --config supabase/functions/link-wallet/deno.json \
+  --allow-env=SUPABASE_TEST_PUBLISHABLE_KEY --allow-net=127.0.0.1:54321 \
+  supabase/tests/link-wallet.test.ts
+```
+
+The test signs in two users through Supabase Auth, calls the real Edge Function, and checks wallet visibility and directory lookup. It uses loopback and the local OTP fixtures. Wait 60 seconds between runs on the same stack to respect the OTP resend interval. For physical-device testing against the hosted backend, follow the [Android transfer test](../App/README.md#test-a-transfer).
 
 ## Hosted project
 
@@ -62,6 +72,6 @@ Sign in from the app with the test number `+91 1234567890` and code `123456` (`[
    ```
 
 4. In **Authentication → Providers**:
-   - Enable **Phone** with an SMS provider, or add test phone numbers for a test project.
+   - Enable **Phone** and configure an SMS provider. For a test project, add two test phone numbers and set an expiry for their fixed codes. Supabase skips SMS delivery for these numbers. [Supabase phone OTP setup](https://supabase.com/docs/guides/auth/testing-auth-flows#test-phone-sign-in-with-test-numbers)
    - Disable email sign-up and anonymous sign-ins.
-5. Put the project URL and publishable (anon) key in the app's EAS environment as `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY`. The service-role key never leaves Supabase.
+5. Put the project URL and publishable key in the EAS `preview` environment as `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY`. The service-role key stays in Supabase.

@@ -27,6 +27,8 @@ const ADDRESS_KEY = 'cryptopay_stellar_address';
 const BIOMETRIC_BACKUP_KEY = 'cryptopay_biometric_backup';
 const BIOMETRIC_BACKUP_FLAG = 'cryptopay_biometric_backup_exists';
 const LEGACY_ENCRYPTION_KEY = 'cryptopay_encryption_key';
+/** Address whose recovery phrase the user has proven they wrote down. */
+const PHRASE_CONFIRMED_KEY = 'aaroh_phrase_confirmed_address';
 
 // scrypt cost: ~16 MiB memory. Tuned for low-end Android; revisit with device benchmarks.
 const SCRYPT_PARAMS = { N: 2 ** 14, r: 8, p: 1, dkLen: 32 };
@@ -205,6 +207,21 @@ export async function getRecoveryPhrase(pin: string): Promise<string | null> {
   return plain?.mnemonic ?? null;
 }
 
+/** Records that the user passed the backup check for the wallet on this device. */
+export async function confirmPhraseBackup(): Promise<void> {
+  const address = await getStoredAddress();
+  if (address) await SecureStore.setItemAsync(PHRASE_CONFIRMED_KEY, address);
+}
+
+/** True only if the phrase of the wallet currently on this device was confirmed. */
+export async function isPhraseBackedUp(): Promise<boolean> {
+  const [confirmed, address] = await Promise.all([
+    SecureStore.getItemAsync(PHRASE_CONFIRMED_KEY),
+    getStoredAddress(),
+  ]);
+  return !!address && confirmed === address;
+}
+
 /** Stellar address without unlocking (stored in plain; it is public information). */
 export async function getStoredAddress(): Promise<string | null> {
   return SecureStore.getItemAsync(ADDRESS_KEY);
@@ -239,6 +256,7 @@ export async function clearWallet(): Promise<void> {
     LEGACY_ENCRYPTION_KEY,
     BIOMETRIC_BACKUP_KEY,
     BIOMETRIC_BACKUP_FLAG,
+    PHRASE_CONFIRMED_KEY,
   ]) {
     await SecureStore.deleteItemAsync(key);
   }
@@ -264,12 +282,28 @@ export async function hasBiometricBackup(): Promise<boolean> {
   return (await SecureStore.getItemAsync(BIOMETRIC_BACKUP_FLAG)) === '1';
 }
 
-/** Restore from a recovery phrase with a new PIN. Returns the Stellar address. */
-export async function recreateWalletFromMnemonic(mnemonic: string, newPin: string): Promise<string> {
+/** The phrase belongs to a different wallet than the one stored on this device. */
+export class WalletMismatchError extends Error {
+  constructor() {
+    super('This recovery phrase belongs to a different wallet than the one on this device.');
+  }
+}
+
+/**
+ * Restore from a recovery phrase with a new PIN. Returns the unlocked wallet.
+ * Never replaces a wallet on this device with a different one: that could destroy the only
+ * copy of its key.
+ */
+export async function restoreWallet(mnemonic: string, newPin: string): Promise<StellarWallet> {
   const normalized = normalizeMnemonic(mnemonic);
   if (!isValidMnemonic(normalized)) throw new Error('Invalid recovery phrase');
   const account = deriveAccount(normalized);
-  await persistVault({ mnemonic: normalized, secret: account.secret }, newPin, account.publicKey);
+
+  const existing = await getStoredAddress();
+  if (existing && existing !== account.publicKey) throw new WalletMismatchError();
+
+  const plain: VaultPlaintext = { mnemonic: normalized, secret: account.secret };
+  await persistVault(plain, newPin, account.publicKey);
   await storeBiometricBackup(normalized);
-  return account.publicKey;
+  return toWallet(plain);
 }

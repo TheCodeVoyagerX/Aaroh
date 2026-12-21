@@ -182,7 +182,7 @@ Prerequisites are **Node.js 22.19 or newer**, an Android or iOS Expo environment
    | `EXPO_PUBLIC_STELLAR_NETWORK` | `testnet` |
    | `EXPO_PUBLIC_DEV_MODE` | `true` only in dev builds, to show the Supabase test phone number |
 
-   Sign-in always uses Supabase phone OTP. Locally, the test number in [supabase/config.toml](supabase/config.toml) needs no SMS provider. A hosted project needs an SMS provider or test phone numbers. The full variable template lives in [`App/.env.example`](App/.env.example).
+   Sign-in uses Supabase phone OTP. The local stack uses an SMS provider with placeholder credentials and fixed OTPs for two test numbers. For hosted Testnet, configure the phone provider and test identities in Supabase. See the [backend setup guide](supabase/README.md) and the [app environment template](App/.env.example).
 
 4. Start Expo and open the dev server from an Android or iOS device or emulator.
 
@@ -196,6 +196,8 @@ Prerequisites are **Node.js 22.19 or newer**, an Android or iOS Expo environment
 2. On each wallet, tap **Get Test USDC** and unlock it. This funds the Stellar account with test XLM and adds its USDC trustline.
 3. Select **Stellar Testnet** in the Circle faucet, fund the sender's public address, and refresh the wallet. [Circle Testnet Faucet](https://faucet.circle.com/)
 4. Send test USDC to the second wallet by address, Aaroh ID, or personal QR. Check the receipt in Stellar Expert and refresh the recipient's balance.
+
+The [Android smoke test](App/README.md#test-a-transfer) covers a preview build against hosted Supabase, including session persistence and recipient activity.
 
 ### Build and test
 
@@ -215,7 +217,7 @@ stellar contract build --locked --optimize=false
 
 The contract tests cover owner and keeper roles, scheduled buys, stop-loss and take-profit conditions, stale prices, spending caps, and rollback when swap output falls short.
 
-[CI](.github/workflows/ci.yml) runs on every push and pull request. It type-checks the app, runs its unit tests, exports an Android bundle and audits dependencies. It applies the database migrations and runs the row-level security tests, and type-checks the Edge Function. It also runs contract formatting, Clippy, tests, a Wasm build with Stellar CLI 30.0.1, and a secret scan.
+[CI](.github/workflows/ci.yml) runs on pushes to `main` and on pull requests. It type-checks the app, runs its unit tests, exports an Android bundle and audits dependencies. It applies the database migrations, checks row-level security, and tests phone OTP and wallet linking against a local Supabase stack. It also runs contract formatting, Clippy, tests, a Wasm build with Stellar CLI 30.0.1, and a secret scan.
 
 ## Verify on Stellar
 
@@ -243,7 +245,7 @@ App/
 supabase/
   migrations/           Schema, row-level security, storage policies
   functions/            link-wallet Edge Function (SEP-53 wallet proof)
-  tests/                Row-level security tests
+  tests/                Row-level security and wallet-link integration tests
 contracts/
   strategy-vault/      Owner and keeper policy, deposits, and settlement
   vault-factory/       Factory for independent Strategy Vault instances

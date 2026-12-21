@@ -41,23 +41,25 @@ sms_sent = 30
 token_verifications = 30
 
 [auth.email]
-enable_signup = false
+enabled = false
 
 [auth.sms]
-enable_signup = true
+enabled = true
 enable_confirmations = true
 template = "Your Aaroh code is {{ .Code }}"
 max_frequency = "60s"
 
-# Local test number: no SMS is sent; sign in with this code.
+# Local test numbers for the two-wallet smoke test. No SMS is sent.
 [auth.sms.test_otp]
 911234567890 = "123456"
+911234567891 = "123456"
 
+# Supabase Auth requires a provider even for fixtures. These local placeholders cannot send SMS.
 [auth.sms.twilio]
-enabled = false
-account_sid = ""
-message_service_sid = ""
-auth_token = "env(SUPABASE_AUTH_SMS_TWILIO_AUTH_TOKEN)"
+enabled = true
+account_sid = "placeholder"
+message_service_sid = "placeholder"
+auth_token = "placeholder"
 
 [edge_runtime]
 enabled = true
