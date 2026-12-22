@@ -1,6 +1,7 @@
 import * as LocalAuthentication from 'expo-local-authentication';
 import { Platform } from 'react-native';
 import { getWallet } from '../services/wallet';
+import { WalletPinLockedError } from '../services/pinAttempts';
 import { AlertManager } from './alert';
 
 // Store reference to PIN dialog functions (will be set by the component)
@@ -16,11 +17,15 @@ export async function requestSigningWallet() {
   const pin = await showPINDialog?.('Enter PIN', 'Enter your 6-digit wallet PIN to sign.');
   if (!pin) return null;
 
-  const wallet = await getWallet(pin);
-  if (!wallet) {
-    AlertManager.alert('Incorrect PIN', 'The wallet could not be unlocked.');
+  try {
+    const wallet = await getWallet(pin);
+    if (!wallet) AlertManager.alert('Incorrect PIN', 'The wallet could not be unlocked.');
+    return wallet;
+  } catch (err) {
+    if (!(err instanceof WalletPinLockedError)) throw err;
+    AlertManager.alert('Wallet PIN temporarily locked', err.message);
+    return null;
   }
-  return wallet;
 }
 
 /**

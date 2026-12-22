@@ -13,6 +13,7 @@ import { Buffer } from 'buffer';
 import { Keypair } from '@stellar/stellar-sdk/base';
 import { scrypt } from '@noble/hashes/scrypt.js';
 import { gcm } from '@noble/ciphers/aes.js';
+import { createPinAttemptGate, WalletPinLockedError } from './pinAttempts';
 import {
   createMnemonic,
   deriveAccount,
@@ -29,6 +30,12 @@ const BIOMETRIC_BACKUP_FLAG = 'cryptopay_biometric_backup_exists';
 const LEGACY_ENCRYPTION_KEY = 'cryptopay_encryption_key';
 /** Address whose recovery phrase the user has proven they wrote down. */
 const PHRASE_CONFIRMED_KEY = 'aaroh_phrase_confirmed_address';
+const PIN_ATTEMPTS_KEY = 'aaroh_wallet_pin_attempts';
+const pinAttemptGate = createPinAttemptGate({
+  read: () => SecureStore.getItemAsync(PIN_ATTEMPTS_KEY),
+  write: (value) => SecureStore.setItemAsync(PIN_ATTEMPTS_KEY, value),
+  clear: () => SecureStore.deleteItemAsync(PIN_ATTEMPTS_KEY),
+});
 
 // scrypt cost: ~16 MiB memory. Tuned for low-end Android; revisit with device benchmarks.
 const SCRYPT_PARAMS = { N: 2 ** 14, r: 8, p: 1, dkLen: 32 };
@@ -165,12 +172,14 @@ async function storeBiometricBackup(mnemonic: string) {
 async function unlock(pin: string): Promise<VaultPlaintext | null> {
   const stored = await SecureStore.getItemAsync(WALLET_KEY);
   if (!stored) return null;
-  if (!isV2(stored)) return migrateLegacyVault(stored, pin);
-  try {
-    return decryptVault(stored, pin);
-  } catch {
-    return null; // wrong PIN
-  }
+  return pinAttemptGate.verify(async () => {
+    if (!isV2(stored)) return migrateLegacyVault(stored, pin);
+    try {
+      return decryptVault(stored, pin);
+    } catch {
+      return null; // wrong PIN
+    }
+  });
 }
 
 function toWallet(plain: VaultPlaintext): StellarWallet {
@@ -184,20 +193,24 @@ function toWallet(plain: VaultPlaintext): StellarWallet {
 
 /** Create a new wallet, encrypt it with the PIN, and return the Stellar address (G...). */
 export async function createWallet(pin: string): Promise<string> {
-  if (await SecureStore.getItemAsync(WALLET_KEY)) throw new WalletMismatchError();
-  const mnemonic = createMnemonic();
-  const account = deriveAccount(mnemonic);
-  await persistVault({ mnemonic, secret: account.secret }, pin, account.publicKey);
-  await storeBiometricBackup(mnemonic);
-  return account.publicKey;
+  return pinAttemptGate.exclusive(async () => {
+    if (await SecureStore.getItemAsync(WALLET_KEY)) throw new WalletMismatchError();
+    const mnemonic = createMnemonic();
+    const account = deriveAccount(mnemonic);
+    await SecureStore.deleteItemAsync(PIN_ATTEMPTS_KEY);
+    await persistVault({ mnemonic, secret: account.secret }, pin, account.publicKey);
+    await storeBiometricBackup(mnemonic);
+    return account.publicKey;
+  });
 }
 
 /** Unlock the wallet with the PIN. Returns null if the PIN is wrong or no wallet exists. */
 export async function getWallet(pin: string): Promise<StellarWallet | null> {
   try {
-    const plain = await unlock(pin);
+    const plain = await pinAttemptGate.exclusive(() => unlock(pin));
     return plain ? toWallet(plain) : null;
   } catch (error) {
+    if (error instanceof WalletPinLockedError) throw error;
     console.error('Error unlocking wallet:', error);
     return null;
   }
@@ -205,7 +218,7 @@ export async function getWallet(pin: string): Promise<StellarWallet | null> {
 
 /** Recovery phrase for the backup screen (requires the PIN). */
 export async function getRecoveryPhrase(pin: string): Promise<string | null> {
-  const plain = await unlock(pin);
+  const plain = await pinAttemptGate.exclusive(() => unlock(pin));
   return plain?.mnemonic ?? null;
 }
 
@@ -240,29 +253,34 @@ export async function hasWallet(): Promise<boolean> {
 }
 
 export async function verifyPin(pin: string): Promise<boolean> {
-  return (await unlock(pin)) !== null;
+  return (await pinAttemptGate.exclusive(() => unlock(pin))) !== null;
 }
 
 /** Re-encrypt the vault with a new PIN. */
 export async function changeWalletPin(oldPin: string, newPin: string): Promise<void> {
-  const plain = await unlock(oldPin);
-  if (!plain) throw new Error('Invalid current PIN');
-  await persistVault(plain, newPin, toWallet(plain).address);
+  await pinAttemptGate.exclusive(async () => {
+    const plain = await unlock(oldPin);
+    if (!plain) throw new Error('Invalid current PIN');
+    await persistVault(plain, newPin, toWallet(plain).address);
+  });
 }
 
 export async function clearWallet(): Promise<void> {
-  for (const key of [
-    WALLET_KEY,
-    PIN_KEY,
-    SALT_KEY,
-    ADDRESS_KEY,
-    LEGACY_ENCRYPTION_KEY,
-    BIOMETRIC_BACKUP_KEY,
-    BIOMETRIC_BACKUP_FLAG,
-    PHRASE_CONFIRMED_KEY,
-  ]) {
-    await SecureStore.deleteItemAsync(key);
-  }
+  await pinAttemptGate.exclusive(async () => {
+    for (const key of [
+      WALLET_KEY,
+      PIN_KEY,
+      SALT_KEY,
+      ADDRESS_KEY,
+      LEGACY_ENCRYPTION_KEY,
+      BIOMETRIC_BACKUP_KEY,
+      BIOMETRIC_BACKUP_FLAG,
+      PHRASE_CONFIRMED_KEY,
+      PIN_ATTEMPTS_KEY,
+    ]) {
+      await SecureStore.deleteItemAsync(key);
+    }
+  });
 }
 
 /** Read the biometric-protected mnemonic (triggers Face ID / fingerprint). */
@@ -306,15 +324,18 @@ export async function restoreWallet(
   if (!isValidMnemonic(normalized)) throw new Error('Invalid recovery phrase');
   const account = deriveAccount(normalized);
 
-  const existing = await getStoredAddress();
-  if (existing ? existing !== account.publicKey : await SecureStore.getItemAsync(WALLET_KEY)) {
-    throw new WalletMismatchError();
-  }
-
   const plain: VaultPlaintext = { mnemonic: normalized, secret: account.secret };
   const wallet = toWallet(plain);
-  await verifyAccount?.(wallet);
-  await persistVault(plain, newPin, account.publicKey);
-  await storeBiometricBackup(normalized);
-  return wallet;
+  return pinAttemptGate.exclusive(async () => {
+    const existing = await getStoredAddress();
+    if (existing ? existing !== account.publicKey : await SecureStore.getItemAsync(WALLET_KEY)) {
+      throw new WalletMismatchError();
+    }
+
+    await verifyAccount?.(wallet);
+    await SecureStore.deleteItemAsync(PIN_ATTEMPTS_KEY);
+    await persistVault(plain, newPin, account.publicKey);
+    await storeBiometricBackup(normalized);
+    return wallet;
+  });
 }

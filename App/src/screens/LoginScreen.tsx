@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -13,6 +13,7 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { PINInput } from '../components/PINInput';
 import { getStoredAddress, verifyPin } from '../services/wallet';
+import { WalletPinLockedError } from '../services/pinAttempts';
 import { authenticateForUnlock, isBiometricAvailable, getBiometricType } from '../utils/biometric';
 import { COLORS, SPACING, TYPOGRAPHY } from '../constants/theme';
 import { AlertManager } from '../utils/alert';
@@ -29,6 +30,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ navigation }) => {
   const [loading, setLoading] = useState(false);
   const [showBiometric, setShowBiometric] = useState(false);
   const [biometricType, setBiometricType] = useState('Biometric');
+  const checkingPin = useRef(false);
 
   useEffect(() => {
     checkAndTriggerBiometric();
@@ -77,17 +79,18 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ navigation }) => {
   };
 
   const handlePINChange = (newPin: string) => {
+    if (checkingPin.current) return;
     setPin(newPin);
     setError('');
 
     // Only verify when PIN is complete (6 digits)
     if (newPin.length === 6) {
-      // Small delay to show the last digit before verifying
-      setTimeout(() => verifyPinAndLogin(newPin), 100);
+      void verifyPinAndLogin(newPin);
     }
   };
 
   const verifyPinAndLogin = async (pinToVerify: string) => {
+    checkingPin.current = true;
     setLoading(true);
     
     try {
@@ -100,9 +103,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ navigation }) => {
         setPin('');
       }
     } catch (err) {
-      setError('Failed to verify PIN');
+      setError(err instanceof WalletPinLockedError ? err.message : 'Failed to verify PIN');
       setPin('');
     } finally {
+      checkingPin.current = false;
       setLoading(false);
     }
   };

@@ -11,6 +11,7 @@ import { PINInput } from '../components/PINInput';
 import { COLORS, SPACING, TYPOGRAPHY } from '../constants/theme';
 import type { RootStackParamList } from '../navigation';
 import { getMyAccounts, linkWallet } from '../services/db';
+import { WalletPinLockedError } from '../services/pinAttempts';
 import { checkPhrase, createBackupQuiz } from '../services/recoveryPhrase';
 import type { QuizQuestion } from '../services/recoveryPhrase';
 import {
@@ -96,8 +97,10 @@ export function BackupWalletScreen({ navigation, route }: StackScreenProps<RootS
       }
       setAddress(walletAddress);
       setPhrase(words);
-    } catch {
-      if (session.current === attempt) setError('Could not open the wallet backup. Try again.');
+    } catch (err) {
+      if (session.current === attempt) {
+        setError(err instanceof WalletPinLockedError ? err.message : 'Could not open the wallet backup. Try again.');
+      }
     } finally {
       pending.current = false;
       setPin('');

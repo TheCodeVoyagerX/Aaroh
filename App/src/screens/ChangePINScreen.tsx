@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { PINInput } from '../components/PINInput';
 import { verifyPin, changeWalletPin } from '../services/wallet';
+import { WalletPinLockedError } from '../services/pinAttempts';
 import { COLORS, SPACING, TYPOGRAPHY, BORDER_RADIUS } from '../constants/theme';
 import { AlertManager } from '../utils/alert';
 
@@ -28,8 +29,10 @@ export const ChangePINScreen: React.FC<ChangePINScreenProps> = ({ navigation }) 
   const [confirmPin, setConfirmPin] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const checkingPin = useRef(false);
 
   const verifyCurrentPin = async (pin: string) => {
+    checkingPin.current = true;
     setError('');
     
     try {
@@ -41,12 +44,13 @@ export const ChangePINScreen: React.FC<ChangePINScreenProps> = ({ navigation }) 
         setStep('new');
       } else {
         setError('Incorrect PIN. Please try again.');
-        setTimeout(() => setCurrentPin(''), 300);
+        setCurrentPin('');
       }
     } catch (err) {
-      console.error('PIN verification error:', err);
-      setError('Error verifying PIN');
-      setTimeout(() => setCurrentPin(''), 300);
+      setError(err instanceof WalletPinLockedError ? err.message : 'Error verifying PIN');
+      setCurrentPin('');
+    } finally {
+      checkingPin.current = false;
     }
   };
 
@@ -129,7 +133,12 @@ export const ChangePINScreen: React.FC<ChangePINScreenProps> = ({ navigation }) 
           title: 'Enter Current PIN',
           subtitle: 'Verify your identity to change PIN',
           value: currentPin,
-          onChange: (pin: string) => handlePinChange(pin, setCurrentPin, verifyCurrentPin),
+          onChange: (pin: string) => {
+            if (checkingPin.current) return;
+            setCurrentPin(pin);
+            setError('');
+            if (pin.length === 6) void verifyCurrentPin(pin);
+          },
         };
       case 'new':
         return {

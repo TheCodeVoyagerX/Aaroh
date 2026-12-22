@@ -29,6 +29,8 @@ An Aaroh ID (`aaroh-` plus 12 characters of the public key) resolves only after 
 
 Use a disposable Testnet wallet. In **Profile → Recovery phrase**, unlock with your PIN, write down the phrase offline, and complete the word check. Verify on the device that screenshots and recordings are blocked and that backgrounding the app clears the phrase. On a second install, sign in with the same test identity, restore from the phrase, and confirm that the Stellar address and balance match. On the original install, use **Forgot PIN → Use recovery phrase** to verify same-device PIN reset. A different valid phrase should leave the original wallet accessible with its existing PIN.
 
+To check PIN backoff, enter five incorrect PINs on the disposable wallet. Force-close and reopen Aaroh and verify that the delay still applies. Wallet login, signing, PIN change, and viewing the recovery phrase share the same counter. After the delay, a correct PIN resets the counter. Restoring the same wallet with its recovery phrase also resets it.
+
 ## Verify and build
 
 ```sh
