@@ -246,6 +246,7 @@ supabase/
   migrations/           Schema, row-level security, storage policies
   functions/            link-wallet Edge Function (SEP-53 wallet proof)
   tests/                Row-level security and wallet-link integration tests
+services/platform-api/  Sponsored activation intents and verification tests
 contracts/
   strategy-vault/      Owner and keeper policy, deposits, and settlement
   vault-factory/       Factory for independent Strategy Vault instances
