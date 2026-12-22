@@ -418,6 +418,16 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
           
           <View style={styles.settingDivider} />
           
+          <TouchableOpacity style={styles.settingRow} onPress={() => navigation.navigate('BackupWallet')}>
+            <View style={styles.settingInfo}>
+              <Text style={styles.settingIcon}>🔑</Text>
+              <View>
+                <Text style={styles.settingLabel}>Recovery phrase</Text>
+                <Text style={styles.settingDescription}>Back up your wallet</Text>
+              </View>
+            </View>
+          </TouchableOpacity>
+          <View style={styles.settingDivider} />
           <TouchableOpacity style={styles.settingRow} onPress={() => navigation.navigate('ChangePIN')}>
             <View style={styles.settingInfo}>
               <Text style={styles.settingIcon}>🔢</Text>

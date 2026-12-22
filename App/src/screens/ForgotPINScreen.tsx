@@ -4,16 +4,14 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
-  Alert,
   ActivityIndicator,
-  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { 
   recoverWalletWithBiometric, 
   hasBiometricBackup,
-  recreateWalletFromMnemonic 
+  restoreWallet
 } from '../services/wallet';
 import { isBiometricAvailable, getBiometricType } from '../utils/biometric';
 import { PINInput } from '../components/PINInput';
@@ -52,19 +50,6 @@ export const ForgotPINScreen: React.FC<ForgotPINScreenProps> = ({ navigation }) 
       setBiometricType(type);
       setHasBackup(backup);
       
-      if (!available) {
-        AlertManager.alert(
-          'Biometric Not Available',
-          'Your device does not have biometric authentication enabled. PIN recovery is not available.',
-          [{ text: 'OK', onPress: () => navigation.goBack() }]
-        );
-      } else if (!backup) {
-        AlertManager.alert(
-          'No Backup Available',
-          'This wallet was created without biometric backup. PIN recovery is not available.\n\nYou will need to reset the app and create a new wallet.',
-          [{ text: 'OK', onPress: () => navigation.goBack() }]
-        );
-      }
     } catch (error) {
       console.error('Error checking availability:', error);
     }
@@ -147,7 +132,7 @@ export const ForgotPINScreen: React.FC<ForgotPINScreenProps> = ({ navigation }) 
           throw new Error('No recovered mnemonic');
         }
 
-        const walletAddress = await recreateWalletFromMnemonic(recoveredMnemonic, newPin);
+        const { address: walletAddress } = await restoreWallet(recoveredMnemonic, newPin);
 
         // Get phone number to generate Aaroh ID
         const phoneNumber = await AsyncStorage.getItem('phone_number');
@@ -252,11 +237,11 @@ export const ForgotPINScreen: React.FC<ForgotPINScreenProps> = ({ navigation }) 
           <Text style={styles.largeIcon}>{getBiometricIcon()}</Text>
           <Text style={styles.title}>Reset PIN</Text>
           <Text style={styles.subtitle}>
-            Use {biometricType} to recover your wallet
+            Recover with your phrase{biometricAvailable && hasBackup ? ` or ${biometricType}` : ''}.
           </Text>
         </View>
 
-        <View style={styles.infoBox}>
+        {biometricAvailable && hasBackup && <View style={styles.infoBox}>
           <Text style={styles.infoTitle}>How it works:</Text>
           <Text style={styles.infoText}>
             1. Authenticate with {biometricType}
@@ -270,17 +255,9 @@ export const ForgotPINScreen: React.FC<ForgotPINScreenProps> = ({ navigation }) 
           <Text style={styles.infoText}>
             4. Login with your new PIN
           </Text>
-        </View>
+        </View>}
 
-        <View style={styles.warningBox}>
-          <Text style={styles.warningIcon}>⚠️</Text>
-          <Text style={styles.warningText}>
-            You'll need to authenticate with {biometricType} to continue.
-            Make sure your biometric is enrolled on this device.
-          </Text>
-        </View>
-
-        <TouchableOpacity
+        {biometricAvailable && hasBackup && <TouchableOpacity
           style={[styles.button, loading && styles.buttonDisabled]}
           onPress={handleRecovery}
           disabled={loading || !biometricAvailable || !hasBackup}
@@ -295,6 +272,15 @@ export const ForgotPINScreen: React.FC<ForgotPINScreenProps> = ({ navigation }) 
               </Text>
             </>
           )}
+        </TouchableOpacity>}
+
+        <TouchableOpacity
+          accessibilityRole="button"
+          style={styles.cancelButton}
+          disabled={loading}
+          onPress={() => navigation.navigate('RestoreWallet', { mode: 'reset-pin' })}
+        >
+          <Text style={styles.cancelButtonText}>Use recovery phrase</Text>
         </TouchableOpacity>
 
         <TouchableOpacity
@@ -361,24 +347,6 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     marginBottom: SPACING.sm,
     paddingLeft: SPACING.sm,
-  },
-  warningBox: {
-    flexDirection: 'row',
-    backgroundColor: '#fff3cd',
-    padding: SPACING.md,
-    borderRadius: 8,
-    marginBottom: SPACING.xl,
-    borderWidth: 1,
-    borderColor: '#ffc107',
-  },
-  warningIcon: {
-    fontSize: 20,
-    marginRight: SPACING.sm,
-  },
-  warningText: {
-    flex: 1,
-    fontSize: FONT_SIZES.sm,
-    color: '#856404',
   },
   button: {
     flexDirection: 'row',

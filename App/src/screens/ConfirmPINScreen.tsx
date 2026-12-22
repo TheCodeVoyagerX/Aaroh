@@ -1,9 +1,8 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   View,
   Text,
   StyleSheet,
-  Alert,
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
@@ -11,8 +10,8 @@ import {
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { PINInput } from '../components/PINInput';
-import { createWallet, getWallet } from '../services/wallet';
-import { linkWallet } from '../services/db';
+import { createWallet, getWallet, WalletMismatchError } from '../services/wallet';
+import { getMyAccounts, linkWallet } from '../services/db';
 import { COLORS, SPACING, TYPOGRAPHY } from '../constants/theme';
 import { AlertManager } from '../utils/alert';
 
@@ -31,6 +30,7 @@ export const ConfirmPINScreen: React.FC<ConfirmPINScreenProps> = ({
   const [confirmPin, setConfirmPin] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const creating = useRef(false);
 
   // Link the new wallet to the signed-in profile (SEP-53 proof). If this fails (offline),
   // the app retries before the first payment.
@@ -43,80 +43,48 @@ export const ConfirmPINScreen: React.FC<ConfirmPINScreenProps> = ({
     }
   };
 
-  const handleConfirm = async () => {
-    if (confirmPin.length !== 6) {
-      setError('Please enter a 6-digit PIN');
-      return;
-    }
-
-    if (confirmPin !== originalPin) {
+  const handlePINChange = async (newPin: string) => {
+    if (creating.current) return;
+    setConfirmPin(newPin);
+    setError('');
+    if (newPin.length !== 6) return;
+    if (newPin !== originalPin) {
       setError('PINs do not match');
       setConfirmPin('');
       return;
     }
 
+    creating.current = true;
     setLoading(true);
-
     try {
-      // Create wallet with PIN
+      const accounts = await getMyAccounts();
+      if (!accounts) {
+        setConfirmPin('');
+        setError('Could not check your account. Check your connection and enter your PIN again.');
+        return;
+      }
+      if (accounts.length > 0) {
+        navigation.replace('RestoreWallet', { mode: 'onboarding' });
+        return;
+      }
       const walletAddress = await createWallet(originalPin);
       await AsyncStorage.setItem('wallet_address', walletAddress);
+      await AsyncStorage.setItem('biometric_enabled', 'false');
 
       await linkNewWallet(originalPin);
 
-      // Navigate without showing alert - will show after BiometricSetup
-      navigation.replace('ProfileSetup', { 
+      navigation.reset({ index: 0, routes: [{ name: 'ProfileSetup', params: {
         walletAddress,
         phoneNumber: phoneNumber || '',
-      });
+      } }] });
     } catch (err) {
-      console.error('Wallet creation error:', err);
-      AlertManager.alert('Error', 'Failed to create wallet. Please try again.');
+      setConfirmPin('');
+      AlertManager.alert('Wallet setup', err instanceof WalletMismatchError
+        ? 'A wallet already exists on this device. Restart Aaroh to unlock it with your PIN.'
+        : 'Failed to create wallet. Please try again.');
     } finally {
+      creating.current = false;
       setLoading(false);
-    }
-  };
-
-  const handlePINChange = async (newPin: string) => {
-    setConfirmPin(newPin);
-    setError('');
-
-    // Auto-submit when PIN is complete
-    if (newPin.length === 6) {
-      if (newPin !== originalPin) {
-        setError('PINs do not match');
-        setTimeout(() => setConfirmPin(''), 500);
-        return;
-      }
-
-      setLoading(true);
-
-      try {
-        // Create wallet with PIN
-        const walletAddress = await createWallet(originalPin);
-
-        // Save wallet address locally for biometric setup
-        await AsyncStorage.setItem('wallet_address', walletAddress);
-        
-        
-        // Set biometric as disabled by default
-        await AsyncStorage.setItem('biometric_enabled', 'false');
-
-        await linkNewWallet(originalPin);
-
-        // Navigate to profile setup without showing alert
-        // Account creation success will be shown after BiometricSetup
-        navigation.replace('ProfileSetup', { 
-          walletAddress,
-          phoneNumber: phoneNumber || '',
-        });
-      } catch (err) {
-        console.error('Wallet creation error:', err);
-        AlertManager.alert('Error', 'Failed to create wallet. Please try again.');
-        setConfirmPin('');
-      } finally {
-        setLoading(false);
-      }
     }
   };
 

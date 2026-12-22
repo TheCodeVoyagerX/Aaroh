@@ -6,6 +6,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   Image,
+  TouchableOpacity,
 } from 'react-native';
 import { PINInput } from '../components/PINInput';
 import { COLORS, SPACING, TYPOGRAPHY } from '../constants/theme';
@@ -22,25 +23,13 @@ export const CreatePINScreen: React.FC<CreatePINScreenProps> = ({ navigation, ro
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
 
-  const handleContinue = () => {
-    if (pin.length !== 6) {
-      setError('Please enter a 6-digit PIN');
-      return;
-    }
-
-    // Navigate to confirm PIN screen
-    navigation.navigate('ConfirmPIN', { pin, phoneNumber });
-  };
-
   const handlePINChange = (newPin: string) => {
     setPin(newPin);
     setError('');
 
     // Auto-submit when PIN is complete
     if (newPin.length === 6) {
-      setTimeout(() => {
-        navigation.navigate('ConfirmPIN', { pin: newPin, phoneNumber });
-      }, 300);
+      navigation.navigate('ConfirmPIN', { pin: newPin, phoneNumber });
     }
   };
 
@@ -80,12 +69,21 @@ export const CreatePINScreen: React.FC<CreatePINScreenProps> = ({ navigation, ro
             ⚠️ Keep your PIN safe. You'll need it to access your wallet.
           </Text>
         </View>
+        <TouchableOpacity accessibilityRole="button" onPress={() => navigation.navigate('RestoreWallet', { mode: 'onboarding' })}>
+          <Text style={styles.restoreLink}>Restore an existing wallet</Text>
+        </TouchableOpacity>
       </View>
     </KeyboardAvoidingView>
   );
 };
 
 const styles = StyleSheet.create({
+  restoreLink: {
+    color: COLORS.primary,
+    textAlign: 'center',
+    paddingVertical: SPACING.md,
+    fontWeight: '600',
+  },
   container: {
     flex: 1,
     backgroundColor: COLORS.background,

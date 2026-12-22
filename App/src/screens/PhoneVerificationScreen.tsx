@@ -14,7 +14,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { sendOTP, verifyOTP, signOut, getDevPhoneNumber, getDevOTP, getRemainingAttempts } from '../services/auth';
-import { hasWallet } from '../services/wallet';
+import { getStoredAddress, hasWallet } from '../services/wallet';
 import { getMyAccounts } from '../services/db';
 import { COLORS, SPACING, TYPOGRAPHY, BORDER_RADIUS, SHADOWS } from '../constants/theme';
 import { AlertManager } from '../utils/alert';
@@ -133,22 +133,19 @@ export const PhoneVerificationScreen: React.FC<PhoneVerificationScreenProps> = (
 
     if (result.success) {
       const verifiedPhone = result.phoneNumber || phoneNumber;
-      
-      // Save phone number
-      await AsyncStorage.setItem('phone_number', verifiedPhone);
-      
-      // Check if user already has a wallet (returning user after sign out)
-      const walletExists = await hasWallet();
-      
+      const [walletExists, accounts] = await Promise.all([hasWallet(), getMyAccounts()]);
+      if (!accounts) {
+        AlertManager.alert('Account unavailable', 'Could not check your Aaroh account. Check your connection and try signing in again.');
+        setStep('phone');
+        setOtp('');
+        setLoading(false);
+        return;
+      }
+
       if (walletExists) {
-        // Returning user - verify phone matches stored wallet
-        const walletAddress = await AsyncStorage.getItem('wallet_address');
-        
-        // The account behind this phone number must not be linked to a different wallet.
-        const linked = await getMyAccounts();
-        const linkedElsewhere =
-          !!walletAddress && !!linked && linked.length > 0 &&
-          !linked.some((account) => account.public_key === walletAddress);
+        const walletAddress = await getStoredAddress() ?? await AsyncStorage.getItem('wallet_address');
+        const linkedElsewhere = accounts.length > 0 &&
+          !accounts.some((account) => account.public_key === walletAddress);
         if (linkedElsewhere) {
           await signOut().catch(() => undefined);
           AlertManager.alert(
@@ -169,7 +166,7 @@ export const PhoneVerificationScreen: React.FC<PhoneVerificationScreenProps> = (
           return;
         }
 
-        // Phone and wallet match - allow login
+        await AsyncStorage.setItem('phone_number', verifiedPhone);
         AlertManager.alert('Welcome Back!', 'Phone verified successfully! ✓', [
           {
             text: 'Continue',
@@ -177,7 +174,13 @@ export const PhoneVerificationScreen: React.FC<PhoneVerificationScreenProps> = (
           },
         ]);
       } else {
-        // New user - needs to create PIN and wallet
+        await AsyncStorage.setItem('phone_number', verifiedPhone);
+        if (accounts.length > 0) {
+          navigation.replace('RestoreWallet', { mode: 'onboarding' });
+          setLoading(false);
+          return;
+        }
+
         AlertManager.alert('Success', 'Phone number verified! ✓', [
           {
             text: 'Continue',

@@ -122,7 +122,7 @@ export const BiometricSetupScreen: React.FC<BiometricSetupScreenProps> = ({
       [
         {
           text: 'Get Started',
-          onPress: () => navigation.replace('MainTabs'),
+          onPress: () => navigation.reset({ index: 0, routes: [{ name: 'BackupWallet', params: { duringSetup: true } }] }),
         },
       ]
     );

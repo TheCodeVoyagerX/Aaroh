@@ -21,9 +21,10 @@ import { ProfileSetupScreen } from '../screens/ProfileSetupScreen';
 import { PaymentProcessingScreen } from '../screens/PaymentProcessingScreen';
 import { PaymentSuccessScreen } from '../screens/PaymentSuccessScreen';
 import { PaymentFailureScreen } from '../screens/PaymentFailureScreen';
+import { BackupWalletScreen, RestoreWalletScreen } from '../screens/WalletRecoveryScreens';
 import { COLORS } from '../constants/theme';
 
-type RootStackParamList = {
+export type RootStackParamList = {
   Splash: undefined;
   Onboarding: undefined;
   PhoneVerification: undefined;
@@ -32,6 +33,8 @@ type RootStackParamList = {
   ProfileSetup: { walletAddress: string; phoneNumber: string };
   ChangePIN: undefined;
   ForgotPIN: undefined;
+  BackupWallet: { duringSetup?: boolean } | undefined;
+  RestoreWallet: { mode: 'onboarding' | 'reset-pin' };
   BiometricSetup: undefined;
   Login: undefined;
   MainTabs: undefined;
@@ -136,6 +139,15 @@ export const Navigation = () => {
           }}
         />
         <Stack.Screen name="ChangePIN" component={ChangePINScreen} />
+        <Stack.Screen name="BackupWallet" component={BackupWalletScreen} options={({ route }) => ({
+          headerShown: !route.params?.duringSetup,
+          title: 'Wallet backup',
+          gestureEnabled: !route.params?.duringSetup,
+        })} />
+        <Stack.Screen name="RestoreWallet" component={RestoreWalletScreen} options={{
+          headerShown: true,
+          title: 'Wallet recovery',
+        }} />
         <Stack.Screen 
           name="ForgotPIN" 
           component={ForgotPINScreen}

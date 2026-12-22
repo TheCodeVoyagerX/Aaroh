@@ -25,6 +25,10 @@ If the recipient has no trustline, complete **Get Test USDC** on their install f
 
 An Aaroh ID (`aaroh-` plus 12 characters of the public key) resolves only after its owner links the wallet to their profile with a signed message. Payment QRs bind the recipient and amount to the configured Stellar network and USDC issuer. Incoming payments appear in activity only after Horizon confirms the matching on-chain payment.
 
+## Verify wallet recovery
+
+Use a disposable Testnet wallet. In **Profile → Recovery phrase**, unlock with your PIN, write down the phrase offline, and complete the word check. Verify on the device that screenshots and recordings are blocked and that backgrounding the app clears the phrase. On a second install, sign in with the same test identity, restore from the phrase, and confirm that the Stellar address and balance match. On the original install, use **Forgot PIN → Use recovery phrase** to verify same-device PIN reset. A different valid phrase should leave the original wallet accessible with its existing PIN.
+
 ## Verify and build
 
 ```sh

@@ -139,8 +139,9 @@ async function migrateLegacyVault(encrypted: string, pin: string): Promise<Vault
 // ---------------------------------------------------------------------------
 
 async function persistVault(plain: VaultPlaintext, pin: string, address: string) {
-  await SecureStore.setItemAsync(WALLET_KEY, encryptVault(plain, pin));
+  const encrypted = encryptVault(plain, pin);
   await SecureStore.setItemAsync(ADDRESS_KEY, address);
+  await SecureStore.setItemAsync(WALLET_KEY, encrypted);
   // v2 does not use a separate PIN hash or salt; the vault itself verifies the PIN.
   await SecureStore.deleteItemAsync(PIN_KEY);
   await SecureStore.deleteItemAsync(SALT_KEY);
@@ -156,7 +157,7 @@ async function storeBiometricBackup(mnemonic: string) {
     await SecureStore.setItemAsync(BIOMETRIC_BACKUP_FLAG, '1');
   } catch (error) {
     // No biometrics enrolled: the user must back up the recovery phrase manually.
-    await SecureStore.deleteItemAsync(BIOMETRIC_BACKUP_FLAG);
+    await SecureStore.deleteItemAsync(BIOMETRIC_BACKUP_FLAG).catch(() => undefined);
     console.warn('Biometric backup not available on this device');
   }
 }
@@ -183,6 +184,7 @@ function toWallet(plain: VaultPlaintext): StellarWallet {
 
 /** Create a new wallet, encrypt it with the PIN, and return the Stellar address (G...). */
 export async function createWallet(pin: string): Promise<string> {
+  if (await SecureStore.getItemAsync(WALLET_KEY)) throw new WalletMismatchError();
   const mnemonic = createMnemonic();
   const account = deriveAccount(mnemonic);
   await persistVault({ mnemonic, secret: account.secret }, pin, account.publicKey);
@@ -208,9 +210,10 @@ export async function getRecoveryPhrase(pin: string): Promise<string | null> {
 }
 
 /** Records that the user passed the backup check for the wallet on this device. */
-export async function confirmPhraseBackup(): Promise<void> {
+export async function confirmPhraseBackup(expectedAddress: string): Promise<void> {
   const address = await getStoredAddress();
-  if (address) await SecureStore.setItemAsync(PHRASE_CONFIRMED_KEY, address);
+  if (address !== expectedAddress) throw new WalletMismatchError();
+  await SecureStore.setItemAsync(PHRASE_CONFIRMED_KEY, address);
 }
 
 /** True only if the phrase of the wallet currently on this device was confirmed. */
@@ -294,16 +297,24 @@ export class WalletMismatchError extends Error {
  * Never replaces a wallet on this device with a different one: that could destroy the only
  * copy of its key.
  */
-export async function restoreWallet(mnemonic: string, newPin: string): Promise<StellarWallet> {
+export async function restoreWallet(
+  mnemonic: string,
+  newPin: string,
+  verifyAccount?: (wallet: StellarWallet) => Promise<void>,
+): Promise<StellarWallet> {
   const normalized = normalizeMnemonic(mnemonic);
   if (!isValidMnemonic(normalized)) throw new Error('Invalid recovery phrase');
   const account = deriveAccount(normalized);
 
   const existing = await getStoredAddress();
-  if (existing && existing !== account.publicKey) throw new WalletMismatchError();
+  if (existing ? existing !== account.publicKey : await SecureStore.getItemAsync(WALLET_KEY)) {
+    throw new WalletMismatchError();
+  }
 
   const plain: VaultPlaintext = { mnemonic: normalized, secret: account.secret };
+  const wallet = toWallet(plain);
+  await verifyAccount?.(wallet);
   await persistVault(plain, newPin, account.publicKey);
   await storeBiometricBackup(normalized);
-  return toWallet(plain);
+  return wallet;
 }
